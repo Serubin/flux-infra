@@ -9,13 +9,24 @@ spec:
       rules:
         - alert: VeleroRepoMaintenanceStale
           # last_over_time keeps the last success visible after Velero deletes its Job.
+          # Velero runs one maintenance Job at a time, so hold off while one has been running under 12h.
           expr: |
-            time() - max by (repo) (
-              label_replace(
-                last_over_time(kube_job_status_completion_time{namespace="velero", job_name=~".+-kopia-maintain-job-.+"}[14d]),
-                "repo", "$1", "job_name", "(.+)-kopia-maintain-job-.+"
-              )
-            ) > 3 * 3600
+            (
+              time() - max by (repo) (
+                label_replace(
+                  last_over_time(kube_job_status_completion_time{namespace="velero", job_name=~".+-kopia-maintain-job-.+"}[14d]),
+                  "repo", "$1", "job_name", "(.+)-kopia-maintain-job-.+"
+                )
+              ) > 3 * 3600
+            )
+            unless on ()
+            (
+              time() - max(
+                kube_job_status_start_time{namespace="velero", job_name=~".+-kopia-maintain-job-.+"}
+                and on (namespace, job_name)
+                (kube_job_status_active{namespace="velero", job_name=~".+-kopia-maintain-job-.+"} > 0)
+              ) < 12 * 3600
+            )
           for: 15m
           labels:
             severity: warning
