@@ -1,6 +1,6 @@
 # Personal k8s Cluster using Flux V2
 Kubernetes clusters using the GitOps tool [Flux](https://fluxcd.io/).
-This git repository defines the configurations and apps that make up Kubernetes clusters. [Flux SOPS integration](https://toolkit.fluxcd.io/guides/mozilla-sops/) is used to encrypt secrets with gpg.
+This git repository defines the configurations and apps that make up Kubernetes clusters. [Flux SOPS integration](https://toolkit.fluxcd.io/guides/mozilla-sops/) is used to encrypt secrets with a post-quantum [age](https://github.com/FiloSottile/age) key (ML-KEM-768 + X25519).
 
 ## Repository structure
 The Git repository contains the following directories:
@@ -135,10 +135,11 @@ k3sup install --ip ${SSH_IP_ADDRESS} --local-path ${KUBE_CONFIG} --ssh-key "~/.s
 kubectl create namespace flux-system
 ```
 
-3. Add the decryption key k3s with
+3. Add the decryption key to k3s with
 ```bash
-gpg --export-secret-keys --armor ${GPG_FINGERPRINT} | kubectl create secret generic sops-gpg --namespace=flux-system --from-file=sops.asc=/dev/stdin
+kubectl create secret generic sops-gpg --namespace=flux-system --from-file=sops.agekey=${AGE_KEY_FILE}
 ```
+The secret keeps its historical `sops-gpg` name because every Flux `Kustomization` references it.
 
 4. Bootstrap the cluster with
 ```bash
