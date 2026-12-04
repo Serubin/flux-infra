@@ -8,11 +8,9 @@ The Git repository contains the following directories:
 📁
 ├─📁 apps            # kustomization and overlays for app installations per cluster
 │  ├─📁 base         # apps available for installation
-│  ├─📁 staging
 │  └─📁 prod
 ├─📁 charts          # helm chart repos
 ├─📁 clusters        # flux & gitops operator per cluster
-│  ├─📁 staging
 │  └─📁 prod
 ├─📁 configs         # configs per cluster
 └─📁 infrastructure
@@ -152,8 +150,5 @@ flux bootstrap github \
 ```
 
 ## Environments
-### Staging Cluster
-The staging cluster is a single-node Kubernetes instance (k3s) running on a Dell R410 on Debian.
-
 ### Production Cluster
 The production cluster is a 6c/12t 32GB RAM server running on a dedibox cloud.
