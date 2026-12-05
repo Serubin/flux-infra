@@ -23,7 +23,7 @@
   },
   "helm-values": {
     "managerFilePatterns": [
-      "/^(apps/(base|prod|staging)|infrastructure)/.*\\.ya?ml$/"
+      "/^(apps/(base|prod)|infrastructure)/.*\\.ya?ml$/"
     ]
   },
   "kubernetes": {
