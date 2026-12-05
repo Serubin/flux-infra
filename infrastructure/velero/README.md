@@ -83,7 +83,7 @@ Velero restores the `backups` PVC contents. The `data` volume is not backed up, 
    kubectl -n default scale deploy/plausible --replicas=0
    ```
 
-   To keep Velero from starting the restored Plausible pod at all, add `--exclude-resources deployments.apps,replicasets.apps,pods` to `velero restore create --from-backup <backup>`. The flag excludes resource *types*, so every Deployment in the restore is skipped and Flux recreates them from git. It does not stop Flux recreating `plausible`, so the suspend above still applies. Step 4 is safe either way.
+   Do not use `--exclude-resources ...,pods` to keep Velero from starting the restored Plausible pod. Velero restores file-system-backup volume data (the `backups` PVC contents included) through the restored pods, so excluding `pods` restores every such volume empty. Excluding only `deployments.apps,replicasets.apps` still restores the pods themselves. Rely on the suspend and scale-down above; step 4 is safe whether or not migrations ran first.
 
 2. Replace the restored `data` claim with a fresh empty one. Suspend the ClickHouse HelmRelease so Flux does not scale it back up mid-restore, name the PV, scale ClickHouse down so the claim can be deleted, then let Flux recreate the claim (a kustomize object, so it returns even with the HelmRelease suspended):
 
