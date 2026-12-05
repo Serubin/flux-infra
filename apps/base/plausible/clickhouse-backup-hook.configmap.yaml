@@ -14,8 +14,14 @@ data:
     root=/var/lib/clickhouse-backups
     ts=$(date -u +%Y%m%dT%H%M%SZ)
 
-    out=$(clickhouse-client --query "BACKUP DATABASE plausible TO Disk('backups', '$ts/plausible')")
-    printf '%s\n' "$out" | grep -q BACKUP_CREATED
+    # Print only the exit code and a whitelisted status: hook output lands in `velero backup logs`.
+    rc=0
+    out=$(clickhouse-client --query "BACKUP DATABASE plausible TO Disk('backups', '$ts/plausible')") || rc=$?
+    status=$(printf '%s\n' "$out" | awk -F '\t' 'NR==1 {print $2}' | grep -xE '[A-Z_]{1,40}' || true)
+    if [ "$rc" -ne 0 ] || [ "$status" != BACKUP_CREATED ]; then
+      echo "clickhouse backup $ts failed: clickhouse-client exit $rc, status ${status:-unknown}" >&2
+      exit 1
+    fi
 
     # SQL UDFs live outside any database, so BACKUP DATABASE does not capture them.
     mkdir -p "$root/$ts/user_defined"

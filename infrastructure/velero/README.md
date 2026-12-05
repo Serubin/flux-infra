@@ -83,15 +83,19 @@ Velero restores the `backups` PVC contents. The `data` volume is not backed up, 
    kubectl -n default scale deploy/plausible --replicas=0
    ```
 
-2. Replace the restored `data` claim with a fresh empty one. Name the PV first, scale ClickHouse down so the claim can be deleted, then let Flux recreate the claim:
+   To keep Velero from starting the restored Plausible pod at all, add `--exclude-resources deployments.apps,replicasets.apps,pods` to `velero restore create --from-backup <backup>`. The flag excludes resource *types*, so every Deployment in the restore is skipped and Flux recreates them from git. It does not stop Flux recreating `plausible`, so the suspend above still applies. Step 4 is safe either way.
+
+2. Replace the restored `data` claim with a fresh empty one. Suspend the ClickHouse HelmRelease so Flux does not scale it back up mid-restore, name the PV, scale ClickHouse down so the claim can be deleted, then let Flux recreate the claim (a kustomize object, so it returns even with the HelmRelease suspended):
 
    ```bash
+   flux suspend hr plausible-clickhouse -n default
    pv=$(kubectl -n default get pvc plausible-clickhouse-data-pvc -o jsonpath='{.spec.volumeName}')
    kubectl -n default scale deploy/plausible-clickhouse --replicas=0
    kubectl -n default delete pvc plausible-clickhouse-data-pvc
    kubectl delete pv "$pv"
    flux reconcile kustomization prod-apps -n flux-system --with-source
-   flux reconcile hr plausible-clickhouse -n default
+   kubectl -n default scale deploy/plausible-clickhouse --replicas=1
+   kubectl -n default rollout status deploy/plausible-clickhouse
    ```
 
    If `$pv` is empty, find it with `kubectl get pv | grep plausible-clickhouse-data-pvc`. In an in-place restore the old Longhorn volume survives the PV delete (`Retain`); remove it in Longhorn once the restore is verified.
@@ -103,21 +107,25 @@ Velero restores the `backups` PVC contents. The `data` volume is not backed up, 
    ts=$(ls -1d /var/lib/clickhouse-backups/*/COMPLETE | sort | tail -1 | cut -d/ -f5)
    ```
 
-4. Restore the database, then the UDFs (the entrypoint created an empty `plausible` database, so drop it first):
+4. Restore the database, then the UDFs (the entrypoint created an empty `plausible` database, so drop it first). Plausible's migrations may have created the UDFs already, so the replay rewrites `CREATE FUNCTION` to `CREATE OR REPLACE FUNCTION` and the backup's definition wins:
 
    ```bash
    clickhouse-client --query "DROP DATABASE IF EXISTS plausible SYNC"
    clickhouse-client --query "RESTORE DATABASE plausible FROM Disk('backups', '$ts/plausible')"
-   for f in /var/lib/clickhouse-backups/$ts/user_defined/*.sql; do clickhouse-client --multiquery < "$f"; done
+   for f in /var/lib/clickhouse-backups/$ts/user_defined/*.sql; do
+     [ -e "$f" ] || continue
+     sed -E '1s/^[[:space:]]*CREATE[[:space:]]+FUNCTION[[:space:]]/CREATE OR REPLACE FUNCTION /' "$f" | clickhouse-client --multiquery || echo "UDF replay failed: $f"
+   done
    ```
 
-5. Check the data, then let Flux bring Plausible back:
+5. Check the data, then resume Flux for both releases:
 
    ```bash
    clickhouse-client --query "SELECT count() FROM plausible.events_v2"
    clickhouse-client --query "SELECT count() FROM plausible.sessions_v2"
    clickhouse-client --query "SELECT dictGet('plausible.location_data_dict', 'name', ('country','US'))"
    exit
+   flux resume hr plausible-clickhouse -n default
    flux resume hr plausible -n default
    ```
 
