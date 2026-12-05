@@ -74,7 +74,7 @@ kubectl -n default exec deploy/plausible-clickhouse -c main -- ls /var/lib/click
 
 ### Restore
 
-Velero restores the `backups` PVC contents. The `data` PVC object is restored but comes up empty.
+Velero restores the `backups` PVC contents. The `data` volume is not backed up, and the `longhorn` class uses `Retain`, so Velero restores the PVC and PV objects as-is instead of provisioning a new volume. They point at a Longhorn volume that may no longer exist (DR) or at the stale pre-restore data (in-place), so step 2 replaces them with a fresh empty one.
 
 1. Stop Plausible from running migrations against the empty ClickHouse:
 
@@ -83,14 +83,27 @@ Velero restores the `backups` PVC contents. The `data` PVC object is restored bu
    kubectl -n default scale deploy/plausible --replicas=0
    ```
 
-2. When `plausible-clickhouse` is Ready, open a shell in it and pick the newest complete copy:
+2. Replace the restored `data` claim with a fresh empty one. Name the PV first, scale ClickHouse down so the claim can be deleted, then let Flux recreate the claim:
+
+   ```bash
+   pv=$(kubectl -n default get pvc plausible-clickhouse-data-pvc -o jsonpath='{.spec.volumeName}')
+   kubectl -n default scale deploy/plausible-clickhouse --replicas=0
+   kubectl -n default delete pvc plausible-clickhouse-data-pvc
+   kubectl delete pv "$pv"
+   flux reconcile kustomization prod-apps -n flux-system --with-source
+   flux reconcile hr plausible-clickhouse -n default
+   ```
+
+   If `$pv` is empty, find it with `kubectl get pv | grep plausible-clickhouse-data-pvc`. In an in-place restore the old Longhorn volume survives the PV delete (`Retain`); remove it in Longhorn once the restore is verified.
+
+3. When `plausible-clickhouse` is Ready, open a shell in it and pick the newest complete copy:
 
    ```bash
    kubectl -n default exec -it deploy/plausible-clickhouse -c main -- sh
    ts=$(ls -1d /var/lib/clickhouse-backups/*/COMPLETE | sort | tail -1 | cut -d/ -f5)
    ```
 
-3. Restore the database, then the UDFs (the entrypoint created an empty `plausible` database, so drop it first):
+4. Restore the database, then the UDFs (the entrypoint created an empty `plausible` database, so drop it first):
 
    ```bash
    clickhouse-client --query "DROP DATABASE IF EXISTS plausible SYNC"
@@ -98,7 +111,7 @@ Velero restores the `backups` PVC contents. The `data` PVC object is restored bu
    for f in /var/lib/clickhouse-backups/$ts/user_defined/*.sql; do clickhouse-client --multiquery < "$f"; done
    ```
 
-4. Check the data, then let Flux bring Plausible back:
+5. Check the data, then let Flux bring Plausible back:
 
    ```bash
    clickhouse-client --query "SELECT count() FROM plausible.events_v2"
@@ -108,9 +121,9 @@ Velero restores the `backups` PVC contents. The `data` PVC object is restored bu
    flux resume hr plausible -n default
    ```
 
-5. The restored dictionaries carry the ClickHouse password current at backup time. If `clickhouse-password` was rotated since, recreate each dictionary with `CREATE OR REPLACE DICTIONARY`, taking the password from `$CLICKHOUSE_PASSWORD` inside the pod and never echoing it. Plausible's migrations will not do this.
+6. The restored dictionaries carry the ClickHouse password current at backup time. If `clickhouse-password` was rotated since, recreate each dictionary with `CREATE OR REPLACE DICTIONARY`, taking the password from `$CLICKHOUSE_PASSWORD` inside the pod and never echoing it. Plausible's migrations will not do this.
 
-`scripts/test-plausible-clickhouse-backup.sh` runs steps 2-4 and the hook itself against the pinned image in Docker.
+`scripts/test-plausible-clickhouse-backup.sh` runs steps 3-5 and the hook itself against the pinned image in Docker.
 
 ## Verification
 
