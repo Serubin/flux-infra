@@ -43,8 +43,6 @@ spec:
             - path: /
               pathType: Prefix
     kutt:
-      recaptcha:
-        existingSecret: kutt-secrets
       jwt:
         existingSecret: kutt-secrets
       mail:
