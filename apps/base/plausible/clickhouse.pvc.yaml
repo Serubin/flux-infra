@@ -1,6 +1,6 @@
 # The `longhorn` class, not `longhorn-static`: its Retain reclaim policy keeps the
 # volume if the claim is ever deleted. ClickHouse holds plausible's entire analytics
-# history and nothing else backs it up.
+# history. Velero skips this volume; it backs up the BACKUP copy on the claim below.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -13,6 +13,21 @@ spec:
   resources:
     requests:
       storage: 20Gi
+---
+# Holds the BACKUP copies written by the Velero pre-backup hook, and is the only
+# ClickHouse volume Velero copies. See infrastructure/velero/README.md.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: plausible-clickhouse-backups-pvc
+  namespace: default
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: longhorn
+  resources:
+    requests:
+      storage: 2Gi
 ---
 # Superseded by the Longhorn claim above and kept only until that volume is proven
 # good -- `local-path` reclaims with Delete, so removing this manifest destroys the

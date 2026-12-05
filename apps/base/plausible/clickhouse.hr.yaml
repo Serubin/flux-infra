@@ -18,7 +18,11 @@ spec:
       main:
         pod:
           annotations:
-            backup.velero.io/backup-volumes-excludes: logs
+            backup.velero.io/backup-volumes-excludes: logs,data
+            pre.hook.backup.velero.io/container: main
+            pre.hook.backup.velero.io/command: '["/bin/sh", "/etc/clickhouse-backup-hook/pre-backup.sh"]'
+            pre.hook.backup.velero.io/on-error: Fail
+            pre.hook.backup.velero.io/timeout: 2m
         containers:
           main:
             image:
@@ -63,10 +67,22 @@ spec:
             subPath: system-log-ttl.xml
           - path: /etc/clickhouse-server/config.d/seccomp.xml
             subPath: seccomp.xml
+          - path: /etc/clickhouse-server/config.d/backup-disk.xml
+            subPath: backup-disk.xml
       data:
         existingClaim: plausible-clickhouse-data-pvc
         globalMounts:
           - path: /var/lib/clickhouse
+      backups:
+        existingClaim: plausible-clickhouse-backups-pvc
+        globalMounts:
+          - path: /var/lib/clickhouse-backups
+      backup-hook:
+        type: configMap
+        name: plausible-clickhouse-backup-hook
+        globalMounts:
+          - path: /etc/clickhouse-backup-hook
+            readOnly: true
       logs:
         type: emptyDir
         globalMounts:

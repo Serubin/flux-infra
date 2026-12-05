@@ -1,0 +1,39 @@
+# Velero pre-backup hook for plausible-clickhouse. Mounted as a directory (no subPath) so
+# edits reach the running pod without a restart.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: plausible-clickhouse-backup-hook
+  namespace: default
+data:
+  pre-backup.sh: |
+    #!/bin/sh
+    # usage: /bin/sh pre-backup.sh   (credentials come from the container's CLICKHOUSE_* env)
+    set -eu
+
+    root=/var/lib/clickhouse-backups
+    ts=$(date -u +%Y%m%dT%H%M%SZ)
+
+    out=$(clickhouse-client --query "BACKUP DATABASE plausible TO Disk('backups', '$ts/plausible')")
+    printf '%s\n' "$out" | grep -q BACKUP_CREATED
+
+    # SQL UDFs live outside any database, so BACKUP DATABASE does not capture them.
+    mkdir -p "$root/$ts/user_defined"
+    if [ -d /var/lib/clickhouse/user_defined ]; then
+      cp -a /var/lib/clickhouse/user_defined/. "$root/$ts/user_defined/"
+    fi
+    touch "$root/$ts/COMPLETE"
+
+    # Keep the two newest complete copies; the previous one may still be uploading.
+    # Only timestamp-named entries are touched (never lost+found).
+    all=$(ls -1 "$root" | grep -E '^[0-9]{8}T[0-9]{6}Z$' || true)
+    keep=$(for d in $all; do
+      if [ -f "$root/$d/COMPLETE" ]; then echo "$d"; fi
+    done | sort | tail -n 2)
+    for d in $all; do
+      if ! printf '%s\n' "$keep" | grep -qx "$d"; then
+        rm -rf "${root:?}/$d"
+      fi
+    done
+
+    echo "clickhouse backup $ts $(du -sh "$root/$ts" | cut -f1)"

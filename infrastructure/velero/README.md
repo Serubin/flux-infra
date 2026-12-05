@@ -50,6 +50,68 @@ The policies also skip CNPG data volumes (`cnpg.io/pvcRole: PG_DATA`) in every s
 
 Prometheus (`app.kubernetes.io/name: prometheus`) is skipped by the hourly and daily schedules and kept only in the weekly one, which uses `velero-resource-policies-weekly`. TSDB compaction rewrites several GB of blocks a day, so hourly copies were mostly churn. Restoring from an hourly or daily backup brings Prometheus back empty; restore it from the latest weekly backup instead if its history matters.
 
+## Plausible ClickHouse
+
+The live ClickHouse data volume (`plausible-clickhouse-data-pvc`) is excluded from every schedule. ClickHouse merges and deletes parts while kopia walks the directory, which cancelled PVBs (`readdirent ...: no such file or directory`) and left whole backups `PartiallyFailed`. Even the copies that finished were not point-in-time consistent.
+
+Instead, a pre-backup hook on the pod (`apps/base/plausible/clickhouse-backup-hook.configmap.yaml`, wired by `pre.hook.backup.velero.io/*` annotations in `clickhouse.hr.yaml`) runs ClickHouse's own `BACKUP DATABASE plausible TO Disk('backups', '<ts>/plausible')` onto a separate PVC, `plausible-clickhouse-backups-pvc` (mounted at `/var/lib/clickhouse-backups`), which Velero backs up normally. The hook also copies the SQL UDFs from `/var/lib/clickhouse/user_defined` (they live outside any database, so `BACKUP DATABASE` misses them) and writes a `COMPLETE` marker last. It then keeps the two newest complete copies and deletes everything else matching the timestamp pattern; other entries such as `lost+found` are never touched. Two are kept so a second backup starting right after the first cannot delete the copy the first is still uploading. The hook uses the container's `CLICKHOUSE_USER`/`CLICKHOUSE_PASSWORD` env, so no credential appears in git, annotations or argv. `on-error: Fail` turns a failed dump into a `PartiallyFailed` backup rather than a silently stale one.
+
+`BACKUP` snapshots each table's active parts, but not all tables atomically: inserts landing during the ~1s dump can skew `events_v2` against `sessions_v2` by that window.
+
+**Not in the backup:** the `system` log tables (diagnostic only; they come back empty) and the old `plausible-clickhouse-pvc` (local-path) volume.
+
+**Disk space:** at most three copies exist at once (two kept plus the one being written), about 12 MiB today (the `plausible` database is ~3.8 MiB). The 2Gi PVC is thin-provisioned. The live data volume is unchanged. Each Velero backup uploads a ~4 MiB directory instead of the 1.5 GiB live volume.
+
+**Check a backup:**
+
+```bash
+velero backup describe <backup> --details   # expect a PVB for `backups`, none for `data`
+velero backup logs <backup> | grep -i hook
+kubectl -n default exec deploy/plausible-clickhouse -c main -- ls /var/lib/clickhouse-backups
+```
+
+**Rollout:** merging changes the pod spec, so the Deployment recreates and ClickHouse is briefly unavailable. Reconcile at :45-:55, clear of the :00 backups.
+
+### Restore
+
+Velero restores the `backups` PVC contents. The `data` PVC object is restored but comes up empty.
+
+1. Stop Plausible from running migrations against the empty ClickHouse:
+
+   ```bash
+   flux suspend hr plausible -n default
+   kubectl -n default scale deploy/plausible --replicas=0
+   ```
+
+2. When `plausible-clickhouse` is Ready, open a shell in it and pick the newest complete copy:
+
+   ```bash
+   kubectl -n default exec -it deploy/plausible-clickhouse -c main -- sh
+   ts=$(ls -1d /var/lib/clickhouse-backups/*/COMPLETE | sort | tail -1 | cut -d/ -f5)
+   ```
+
+3. Restore the database, then the UDFs (the entrypoint created an empty `plausible` database, so drop it first):
+
+   ```bash
+   clickhouse-client --query "DROP DATABASE IF EXISTS plausible SYNC"
+   clickhouse-client --query "RESTORE DATABASE plausible FROM Disk('backups', '$ts/plausible')"
+   for f in /var/lib/clickhouse-backups/$ts/user_defined/*.sql; do clickhouse-client --multiquery < "$f"; done
+   ```
+
+4. Check the data, then let Flux bring Plausible back:
+
+   ```bash
+   clickhouse-client --query "SELECT count() FROM plausible.events_v2"
+   clickhouse-client --query "SELECT count() FROM plausible.sessions_v2"
+   clickhouse-client --query "SELECT dictGet('plausible.location_data_dict', 'name', ('country','US'))"
+   exit
+   flux resume hr plausible -n default
+   ```
+
+5. The restored dictionaries carry the ClickHouse password current at backup time. If `clickhouse-password` was rotated since, recreate each dictionary with `CREATE OR REPLACE DICTIONARY`, taking the password from `$CLICKHOUSE_PASSWORD` inside the pod and never echoing it. Plausible's migrations will not do this.
+
+`scripts/test-plausible-clickhouse-backup.sh` runs steps 2-4 and the hook itself against the pinned image in Docker.
+
 ## Verification
 
 ```bash
