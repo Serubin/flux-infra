@@ -170,41 +170,64 @@ kubectl create job --from=cronjob/cnpg-pg-dump-backup cnpg-backup-manual -n defa
 kubectl logs -f job/cnpg-backup-manual -n default
 ```
 
+### Restore helper pod
+
+`cnpg-restore.pod.yaml` is a `postgres:18-alpine` pod for inspecting and restoring dumps. It is not in `kustomization.yaml`, so Flux never creates it; apply it by hand and delete it when done. It carries `app: cnpg-backup`, which is what Kyverno `restrict-cnpg-backup-pvc-access` admits (any other pod mounting the PVC is denied) and what puts it under the `cnpg-backup-isolation` NetworkPolicy (no ingress, egress only to DNS and the four CNPG services). It mounts `cnpg-backups-pvc` read-only, mounts each app's `password` key at `/secrets/<app>/password`, runs as the image's `postgres` user (70), and exits after an hour.
+
+```bash
+kubectl apply -f infrastructure/backup/cnpg-restore.pod.yaml
+kubectl -n default wait pod/cnpg-restore --for=condition=Ready --timeout=2m
+```
+
+`cnpg-backups-pvc` is ReadWriteOnce. The pod prefers the holder's node; if it sticks in `ContainerCreating` with a Multi-Attach error, the holder is elsewhere or not running yet.
+
 ### List Current Backups
 
 ```bash
-# Create a temporary pod to inspect backups
-kubectl run backup-inspector --rm -it --restart=Never \
-  --image=alpine \
-  --overrides='{"spec":{"containers":[{"name":"alpine","image":"alpine","command":["sh"],"stdin":true,"tty":true,"volumeMounts":[{"name":"backups","mountPath":"/backups"}]}],"volumes":[{"name":"backups","persistentVolumeClaim":{"claimName":"cnpg-backups-pvc"}}]}}' \
-  -n default
-
-# Inside the pod:
-find /backups -name "*.dump" -exec ls -lh {} \;
+kubectl -n default exec cnpg-restore -- find /backups -name '*.dump' -exec ls -lh {} +
+kubectl -n default delete pod cnpg-restore
 ```
 
 ### Restore a Database
 
-The scheduled dumps come from the Postgres 18 client. `pg_restore` must be at least as
-new as the `pg_dump` that wrote the archive, so run the restore from an 18 client (for
-example a `postgres:18-alpine` pod), not from an older server's own binary. Files named
-`pre-pg18-<app>-*.dump` are one-off rollback dumps from the 16 client, taken by hand
-before each cluster's move to 18; the retention glob skips them, so delete them by hand.
+The scheduled dumps come from the Postgres 18 client, and `pg_restore` must be at least as new as the `pg_dump` that wrote the archive. The helper pod is an 18 client. Files named `pre-pg18-<app>-*.dump` are one-off rollback dumps from the 16 client, taken by hand before each cluster's move to 18; the retention glob skips them, so delete them by hand.
 
-```bash
-# 1. Get the backup file name
-kubectl exec -it <inspector-pod> -- ls -la /backups/kutt/
+The restore runs as the app's own database owner, never as a superuser, because the dump comes from offsite storage and `pg_restore` executes its contents. Passwords are read from the mounted Secret files inside the pod and never leave it.
 
-# 2a. Server on Postgres 18: restore the archive directly, as the owner
-pg_restore -h kutt-postgresql-cnpg-cluster-rw -U kutt -d kutt -c --if-exists \
-  --exit-on-error --single-transaction /backups/kutt/kutt-<timestamp>.dump
+If the cluster does not exist or has no data volume (disaster recovery), recreate it first with [the CNPG restore steps in the Velero README](../velero/README.md#cnpg-databases), then come back here.
 
-# 2b. Server still on Postgres 16: an 18 dump sets transaction_timeout, which 16
-#     rejects, so restore through SQL with that line removed
-pg_restore -c --if-exists -f - /backups/kutt/kutt-<timestamp>.dump \
-  | sed '/^SET transaction_timeout/d' \
-  | psql -h kutt-postgresql-cnpg-cluster-rw -U kutt -d kutt -v ON_ERROR_STOP=1 --single-transaction
+`pg_restore -c` also drops and recreates extensions. In plausible the `citext` extension is owned by `postgres`, so the owner's `DROP EXTENSION` fails and rolls the whole restore back (`must be owner of extension citext`). The snippet below takes extension entries out of the restore list and creates each extension with `CREATE EXTENSION IF NOT EXISTS` instead. Extensions that are trusted (such as `citext`) can be created by the owner; one that is not will fail that step before anything is dropped.
+
+With the helper pod running (above), open a shell with `kubectl -n default exec -it cnpg-restore -- sh`, set `app` to `kutt`, `nocodb`, `plausible` or `authentik`, then run the snippet:
+
+```sh
+app=plausible
 ```
+
+```sh restore-snippet
+set -eu
+: "${app:?set app to kutt, nocodb, plausible or authentik}"
+host=$app-postgresql-cnpg-cluster-rw
+export PGPASSWORD=$(cat /secrets/$app/password)
+
+# Newest dump; the glob skips the pre-pg18-* rollback files.
+dump=$(ls -1t /backups/$app/$app-*.dump | head -1)
+echo "restoring $dump"
+
+# Drop extension entries from the restore list, then create the extensions as the owner.
+pg_restore -l "$dump" | grep -vE '^[0-9]+; [0-9]+ [0-9]+ (EXTENSION|COMMENT - EXTENSION) ' >/tmp/restore.list
+pg_restore -l "$dump" | awk '$4 == "EXTENSION" { print $6 }' >/tmp/extensions
+while read -r ext; do
+  psql -h "$host" -U "$app" -d "$app" -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS \"$ext\""
+done </tmp/extensions
+
+pg_restore -h "$host" -U "$app" -d "$app" -c --if-exists --exit-on-error --single-transaction \
+  -L /tmp/restore.list "$dump"
+```
+
+Check a row count in one or two app tables, then `exit` and `kubectl -n default delete pod cnpg-restore`.
+
+`scripts/test-cnpg-pg-restore.sh` runs this snippet against a Postgres 18 container for an in-place restore and for a fresh database, and checks that the unfiltered command still fails.
 
 ---
 
@@ -217,6 +240,7 @@ pg_restore -c --if-exists -f - /backups/kutt/kutt-<timestamp>.dump \
 | `cnpg-backup.networkpolicy.yaml` | Network isolation for backup pods |
 | `cnpg-backup-pvc.vpol.yaml` | Kyverno policy restricting PVC access |
 | `cnpg-backup-holder.deployment.yaml` | Keeps the dump PVC mounted so Velero backs it up |
+| `cnpg-restore.pod.yaml` | Restore and inspection pod, applied by hand only (not in `kustomization.yaml`) |
 
 ---
 
