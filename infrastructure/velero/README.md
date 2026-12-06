@@ -162,7 +162,8 @@ pv=$(kubectl -n default get pvc $c-1 -o jsonpath='{.spec.volumeName}')
 kubectl get pv "$pv" -L velero.io/restore-name
 ```
 
-- Label empty and the cluster is healthy (in-place restore, or Flux reconciled the app before Velero ran): Velero skipped the existing objects and the data is intact. Do the stale-PV cleanup below, and the pg_restore from [infrastructure/backup/README.md](../backup/README.md#restore-a-database) only if the data itself needs replacing.
+- Label empty, in-place restore (the cluster existed before the restore): Velero skipped the existing objects and the data is intact. Do the stale-PV cleanup below, and the pg_restore from [infrastructure/backup/README.md](../backup/README.md#restore-a-database) only if the data itself needs replacing.
+- Label empty, fresh-cluster DR where Flux reconciled the app before Velero ran: the cluster is healthy but CNPG just ran initdb, so the database is empty. No reset is needed; the pg_restore is required before the app is resumed.
 - Label set: the claim is on a restored PV with no data. Reset the cluster as below.
 
 **Reset a cluster**, per app, in order:
