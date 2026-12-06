@@ -5,6 +5,7 @@ resources:
   - postgres.hr.yaml
   - clickhouse.pvc.yaml
   - clickhouse.config.yaml
+  - clickhouse-backup-hook.configmap.yaml
   - clickhouse.hr.yaml
   - clickhouse.networkpolicy.yaml
   - plausible.hr.yaml

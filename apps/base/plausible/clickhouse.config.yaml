@@ -28,3 +28,18 @@ data:
     <clickhouse>
       <seccomp>log</seccomp>
     </clickhouse>
+  # Reachable only through BACKUP/RESTORE: the disk is in no storage policy, so no table can land on it.
+  backup-disk.xml: |
+    <clickhouse>
+      <storage_configuration>
+        <disks>
+          <backups>
+            <type>local</type>
+            <path>/var/lib/clickhouse-backups/</path>
+          </backups>
+        </disks>
+      </storage_configuration>
+      <backups>
+        <allowed_disk>backups</allowed_disk>
+      </backups>
+    </clickhouse>
