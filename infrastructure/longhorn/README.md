@@ -45,3 +45,46 @@ Nothing in the cluster strips VolumeAttachment finalizers automatically. The ext
 ### Root-cause mitigation
 
 `autoDeletePodWhenVolumeDetachedUnexpectedly: false` in `longhorn.hr.yaml` (#218) prevents the single-node remount deadlock, where CNPG recreates pods faster than VolumeAttachments clean up after an instance-manager restart. Watch the signals above during Longhorn upgrades.
+
+## Disk space on /opt
+
+`/opt` is one filesystem shared by Longhorn's disk (`/opt/k3s/longhorn`), containerd images and snapshots (`/opt/k3s/containerd`) and kubelet pod data. Longhorn marks the disk `Schedulable=False: DiskPressure` when its free space drops below `storage-minimal-available-percentage` (25), after which new volumes and replica rebuilds fail. Alerts `LonghornDiskSpaceLow` (warning below 30%, critical below 25%) and `LonghornDiskFillingUp` (projected to cross 25% within 24h) are in `disk-space.rules.yaml`.
+
+Longhorn computes `free / size`, which includes ext4's root reserve, so `df`'s Use% reads about 5 points worse than the alert.
+
+### Current value
+
+```sh
+kubectl -n longhorn-system get nodes.longhorn.io -o yaml   # diskStatus.*.storageAvailable / storageMaximum
+```
+
+Or the alert's PromQL: `node_filesystem_free_bytes{mountpoint="/opt"} / node_filesystem_size_bytes{mountpoint="/opt"}`.
+
+### Where it went
+
+```sh
+sudo du -xsh /opt/k3s/*
+```
+
+### Unused container images
+
+```sh
+sudo k3s crictl rmi --prune
+```
+
+### Longhorn snapshots by size
+
+```sh
+kubectl -n longhorn-system get snapshots.longhorn.io \
+  -o custom-columns=NAME:.metadata.name,VOLUME:.spec.volume,SIZE:.status.size,CREATED:.status.creationTime --no-headers | sort -k3 -n
+```
+
+Delete stale snapshots from the Longhorn UI.
+
+### The minimum
+
+```sh
+kubectl -n longhorn-system get settings.longhorn.io storage-minimal-available-percentage
+```
+
+The alert thresholds assume 25; change them in `disk-space.rules.yaml` if the setting changes.

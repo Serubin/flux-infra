@@ -1,0 +1,70 @@
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: longhorn-disk-space
+spec:
+  groups:
+    - name: longhorn-disk-space
+      rules:
+        # Longhorn counts free (not avail) bytes, so ext4's root reserve is part of its percentage.
+        - alert: LonghornDiskSpaceLow
+          expr: |
+            node_filesystem_free_bytes{job="node-exporter", mountpoint="/opt"}
+              / node_filesystem_size_bytes{job="node-exporter", mountpoint="/opt"}
+            < 0.30
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: /opt is within 5 points of Longhorn's 25% free-space minimum.
+            description: >-
+              /opt has {{ $value | humanizePercentage }} free. It holds Longhorn's disk and containerd images;
+              the usual causes are unused container images and Longhorn snapshots.
+              See the runbook for the cleanup commands and the Longhorn minimum setting.
+            runbook_url: https://github.com/Serubin/flux-infra/blob/main/infrastructure/longhorn/README.md#disk-space-on-opt
+        # Same alertname as the warning so the Alertmanager inhibit rule hides the warning.
+        - alert: LonghornDiskSpaceLow
+          expr: |
+            node_filesystem_free_bytes{job="node-exporter", mountpoint="/opt"}
+              / node_filesystem_size_bytes{job="node-exporter", mountpoint="/opt"}
+            < 0.25
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: /opt is below Longhorn's 25% free-space minimum.
+            description: >-
+              /opt has {{ $value | humanizePercentage }} free, so Longhorn marks the disk DiskPressure and new volumes
+              and replica rebuilds fail. The usual causes are unused container images and Longhorn snapshots.
+              See the runbook for the cleanup commands and the Longhorn minimum setting.
+            runbook_url: https://github.com/Serubin/flux-infra/blob/main/infrastructure/longhorn/README.md#disk-space-on-opt
+        - alert: LonghornDiskFillingUp
+          expr: |
+            (
+              predict_linear(node_filesystem_free_bytes{job="node-exporter", mountpoint="/opt"}[6h], 24 * 3600)
+                / node_filesystem_size_bytes{job="node-exporter", mountpoint="/opt"}
+              < 0.25
+            )
+            and
+            (
+              node_filesystem_free_bytes{job="node-exporter", mountpoint="/opt"}
+                / node_filesystem_size_bytes{job="node-exporter", mountpoint="/opt"}
+              < 0.40
+            )
+            and
+            (
+              node_filesystem_free_bytes{job="node-exporter", mountpoint="/opt"}
+                / node_filesystem_size_bytes{job="node-exporter", mountpoint="/opt"}
+              >= 0.25
+            )
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: /opt will cross Longhorn's 25% free-space minimum within 24h.
+            description: >-
+              At the last 6h's rate /opt will have {{ $value | humanizePercentage }} free in 24h.
+              It holds Longhorn's disk and containerd images; the usual causes are unused container images and
+              Longhorn snapshots. See the runbook for the cleanup commands and the Longhorn minimum setting.
+            runbook_url: https://github.com/Serubin/flux-infra/blob/main/infrastructure/longhorn/README.md#disk-space-on-opt
