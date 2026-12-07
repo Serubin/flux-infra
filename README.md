@@ -125,8 +125,9 @@ To enable auto deployment on upstream repos, this build workflow can be used. It
 ## Bootstrapping
 1. Install k3s on the server with
 ```bash
-k3sup install --ip ${SSH_IP_ADDRESS} --local-path ${KUBE_CONFIG} --ssh-key "~/.ssh/${SSH_KEY}" --k3s-extra-args '--disable traefik'
+k3sup install --ip ${SSH_IP_ADDRESS} --local-path ${KUBE_CONFIG} --ssh-key "~/.ssh/${SSH_KEY}" --k3s-extra-args '--disable traefik --kubelet-arg=image-gc-high-threshold=70 --kubelet-arg=image-gc-low-threshold=60'
 ```
+The image GC args make the kubelet collect unused images before the disk drops below Longhorn's 25%-free minimum. The default threshold, 85% used, is too late.
 
 2. Add the `flux-system` namespace with
 ```bash
@@ -147,6 +148,20 @@ flux bootstrap github \
     --branch=main \
     --personal \
     --path=clusters/<cluster>
+```
+
+### Upgrading k3s
+* Go one minor version at a time.
+* Stop k3s and back up `/var/lib/rancher/k3s/server/db/` and `/var/lib/rancher/k3s/server/token` first. Keep the copy private.
+* Pin the version with `k3sup install --k3s-version vX.Y.Z+k3s1 ...` or `INSTALL_K3S_VERSION`.
+* Pass the same extra args again. Rerunning the installer without them drops them: Traefik comes back and the image GC args are lost. The current args are in the node's `k3s.io/node-args` annotation.
+
+To add the image GC args to an existing node without reinstalling, create this drop-in and restart k3s:
+```yaml
+# /etc/rancher/k3s/config.yaml.d/50-image-gc.yaml
+kubelet-arg+:
+  - image-gc-high-threshold=70
+  - image-gc-low-threshold=60
 ```
 
 ## Environments
