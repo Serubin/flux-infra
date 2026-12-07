@@ -1,0 +1,90 @@
+# Applied by hand during a restore (see README.md); deliberately not in kustomization.yaml.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: cnpg-restore
+  namespace: default
+  labels:
+    # app: cnpg-backup is what restrict-cnpg-backup-pvc-access admits and what cnpg-backup-isolation selects.
+    app: cnpg-backup
+    component: restore
+  annotations:
+    backup.velero.io/backup-volumes-excludes: backups
+spec:
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  restartPolicy: Never
+  # cnpg-backups-pvc is ReadWriteOnce; sharing the holder's node avoids a Multi-Attach error.
+  affinity:
+    podAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                app: cnpg-backup
+                component: pvc-holder
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 70
+    runAsGroup: 70
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: pg-restore
+      image: postgres:18-alpine
+      command: ["sleep", "3600"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
+      volumeMounts:
+        - name: backups
+          mountPath: /backups
+          readOnly: true
+        - name: kutt-secrets
+          mountPath: /secrets/kutt
+          readOnly: true
+        - name: plausible-secrets
+          mountPath: /secrets/plausible
+          readOnly: true
+        - name: authentik-secrets
+          mountPath: /secrets/authentik
+          readOnly: true
+        - name: nocodb-secrets
+          mountPath: /secrets/nocodb
+          readOnly: true
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: backups
+      persistentVolumeClaim:
+        claimName: cnpg-backups-pvc
+        readOnly: true
+    - name: tmp
+      emptyDir: {}
+    - name: kutt-secrets
+      secret:
+        secretName: kutt-secrets
+        items:
+          - key: password
+            path: password
+    - name: plausible-secrets
+      secret:
+        secretName: plausible-secrets
+        items:
+          - key: password
+            path: password
+    - name: authentik-secrets
+      secret:
+        secretName: authentik-secrets
+        items:
+          - key: password
+            path: password
+    - name: nocodb-secrets
+      secret:
+        secretName: nocodb-secrets
+        items:
+          - key: password
+            path: password

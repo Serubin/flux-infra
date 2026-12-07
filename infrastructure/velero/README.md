@@ -145,3 +145,66 @@ velero backup describe test-backup
 ## Restore
 
 Follow [Velero restore documentation](https://velero.io/docs/latest/restore-reference/). FS backups restore pod volume data via the node agent workflow for the target workload.
+
+Volumes on the `Retain` `longhorn` class that Velero does not back up come back as PV objects with no data behind them. See [Plausible ClickHouse](#plausible-clickhouse) for that volume, and below for the CNPG databases. The databases themselves are restored from the dumps; see [infrastructure/backup/README.md](../backup/README.md#restore-a-database).
+
+### CNPG databases
+
+Velero skips CNPG `PG_DATA` volumes (see Schedules), so after a restore each cluster's data claim is a restored PV object with no data behind it. The `longhorn` class is `Retain`: for a volume it has no backup of, Velero 1.18.5 re-provisions only when the PV's reclaim policy is `Delete`, and otherwise [restores the PV as-is](https://github.com/vmware-tanzu/velero/blob/v1.18.5/pkg/restore/restore.go#L1544-L1559) ([`handleSkippedPVHasRetainPolicy`](https://github.com/vmware-tanzu/velero/blob/v1.18.5/pkg/restore/restore.go#L3035-L3048)), pre-bound by name to `default/<cluster>-1` and pointing at its old Longhorn volume. After DR that volume does not exist, so the pod never attaches it. Deleting only the claim is not enough: a claim recreated under the same name re-binds to the dead PV. CNPG cannot take over the restored objects either. It adopts pods and PVCs only through a controller ownerReference ([`IsOwnedByCluster`](https://github.com/cloudnative-pg/cloudnative-pg/blob/v1.30.2/internal/controller/cluster_controller.go)), Velero strips ownerReferences, and the restored `Cluster` has no status, so the operator re-runs initdb and reuses the orphaned `<cluster>-1` claim.
+
+Applies to `authentik`, `kutt`, `nocodb` and `plausible`; the cluster is `<app>-postgresql-cnpg-cluster` and the HelmRelease `<app>-postgresql-cnpg`. Dumps live in `cnpg-backups-pvc`, which Velero restores like any other volume.
+
+**Which case are you in?** For each cluster, look at the PV behind its claim:
+
+```bash
+c=<app>-postgresql-cnpg-cluster
+pv=$(kubectl -n default get pvc $c-1 -o jsonpath='{.spec.volumeName}')
+kubectl get pv "$pv" -L velero.io/restore-name
+```
+
+- Label empty, in-place restore (the cluster existed before the restore): Velero skipped the existing objects and the data is intact. Do the stale-PV cleanup below, and the pg_restore from [infrastructure/backup/README.md](../backup/README.md#restore-a-database) only if the data itself needs replacing.
+- Label empty, fresh-cluster DR where Flux reconciled the app before Velero ran: the cluster is healthy but CNPG just ran initdb, so the database is empty. No reset is needed; the pg_restore is required before the app is resumed.
+- Label set: the claim is on a restored PV with no data. Reset the cluster as below.
+
+**Reset a cluster**, per app, in order:
+
+```bash
+app=<app>; c=$app-postgresql-cnpg-cluster; hr=$app-postgresql-cnpg
+
+# 1. Stop the app, then the HelmRelease that would recreate the cluster's pods.
+flux suspend hr $app -n default
+kubectl -n default scale deploy/$app --replicas=0        # authentik: deploy/authentik-server and deploy/authentik-worker
+flux suspend hr $hr -n default
+
+# 2. Delete the Cluster and the orphaned restored pods and jobs, which block deleting their claim.
+kubectl -n default delete cluster.postgresql.cnpg.io $c --wait
+kubectl -n default delete pod,job -l cnpg.io/cluster=$c
+
+# 3. Name the restored PVs bound to this cluster's claims, delete the claims, then the PVs.
+pvs=$(kubectl get pv -l velero.io/restore-name -o json \
+  | jq -r --arg p "default/$c-" '.items[] | select(.spec.claimRef | (.namespace + "/" + .name) | startswith($p)) | .metadata.name')
+kubectl -n default delete pvc -l cnpg.io/cluster=$c
+echo "$pvs" | xargs -r kubectl delete pv
+
+# 4. Let Helm recreate the Cluster, and wait for a fresh empty primary.
+flux resume hr $hr -n default
+flux reconcile hr $hr -n default --force
+kubectl -n default wait cluster.postgresql.cnpg.io/$c --for=condition=Ready --timeout=10m
+```
+
+Then run the pg_restore from [infrastructure/backup/README.md](../backup/README.md#restore-a-database) for the app, check row counts in one or two of its tables, and `flux resume hr $app -n default` (scale the Deployment back up if Flux does not).
+
+`delete pv` on a `Retain` PV removes only the Kubernetes object; the Longhorn volume stays. In DR there is none; in an in-place restore it is the old data, so remove it in Longhorn once the restore is verified.
+
+**Stale PVs.** Every backup includes every PersistentVolume, `Released` ones too, and Velero brings them back `Available` and pre-bound by name to their old claim. Once the clusters are verified, list the ones nothing is bound to and delete them, so a claim recreated later does not bind to a dead one:
+
+```bash
+kubectl get pv -l velero.io/restore-name -o json \
+  | jq -r '.items[] | select(.status.phase == "Available" and .spec.claimRef != null) | .metadata.name'
+```
+
+**Order.** Wait for the Velero restore to finish, and for the `cnpg-backups-pvc` PodVolumeRestore to be `Completed`, before the pg_restore.
+
+**Older backups.** Backups from before 2026-12-02 still carry a file-level copy of PG_DATA: Velero re-provisions the volume and kopia fills it. That copy was taken while Postgres ran and is not consistent, and CNPG cannot see the restored pod. Use the same reset and restore from the dump.
+
+Not yet drilled end to end. Open points: whether CNPG reuses the restored `<cluster>-ca`, `-server` and `-replication` Secrets (their ownerReferences are stripped) after the Cluster is recreated, and the exact Velero and Flux ordering on a fresh cluster.
