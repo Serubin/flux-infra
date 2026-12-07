@@ -92,22 +92,58 @@ tests:
                 See the runbook for the cleanup commands and the Longhorn minimum setting.
               runbook_url: https://github.com/Serubin/flux-infra/blob/main/infrastructure/longhorn/README.md#disk-space-on-opt
 
+  - name: critical tier waits 5m
+    interval: 1m
+    input_series:
+      - series: 'node_filesystem_free_bytes{job="node-exporter", mountpoint="/opt", device="/dev/mapper/prod--node-data", fstype="ext4", namespace="default", instance="195.154.107.106:9100"}'
+        values: '276000000000x10'
+      - series: 'node_filesystem_size_bytes{job="node-exporter", mountpoint="/opt", device="/dev/mapper/prod--node-data", fstype="ext4", namespace="default", instance="195.154.107.106:9100"}'
+        values: '1200000000000x10'
+    promql_expr_test:
+      - eval_time: 4m
+        expr: ALERTS{alertname="LonghornDiskSpaceLow", alertstate="pending", severity="critical"}
+        exp_samples:
+          - labels: 'ALERTS{alertname="LonghornDiskSpaceLow", alertstate="pending", severity="critical", job="node-exporter", mountpoint="/opt", device="/dev/mapper/prod--node-data", fstype="ext4", namespace="default", instance="195.154.107.106:9100"}'
+            value: 1
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: LonghornDiskSpaceLow
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: LonghornDiskSpaceLow
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: node-exporter
+              mountpoint: /opt
+              device: /dev/mapper/prod--node-data
+              fstype: ext4
+              namespace: default
+              instance: 195.154.107.106:9100
+            exp_annotations:
+              summary: /opt is below Longhorn's 25% free-space minimum.
+              description: >-
+                /opt has 23% free, so Longhorn marks the disk DiskPressure and new volumes
+                and replica rebuilds fail. The usual causes are unused container images and Longhorn snapshots.
+                See the runbook for the cleanup commands and the Longhorn minimum setting.
+              runbook_url: https://github.com/Serubin/flux-infra/blob/main/infrastructure/longhorn/README.md#disk-space-on-opt
+
   - name: fast fill above the static tiers
     interval: 1m
     input_series:
-      # 0.38 falling 0.02/h (400MB/min of 1.2TB); still above 0.30 after 3h
+      # 0.45 falling 0.02/h (400MB/min of 1.2TB); still above 0.30 after 7h
       - series: 'node_filesystem_free_bytes{job="node-exporter", mountpoint="/opt", device="/dev/mapper/prod--node-data", fstype="ext4", namespace="default", instance="195.154.107.106:9100"}'
-        values: '456000000000-400000000x240'
+        values: '540000000000-400000000x420'
       - series: 'node_filesystem_size_bytes{job="node-exporter", mountpoint="/opt", device="/dev/mapper/prod--node-data", fstype="ext4", namespace="default", instance="195.154.107.106:9100"}'
-        values: '1200000000000x240'
+        values: '1200000000000x420'
     alert_rule_test:
       - eval_time: 30m
         alertname: LonghornDiskFillingUp
         exp_alerts: []
-      - eval_time: 3h
+      - eval_time: 7h
         alertname: LonghornDiskSpaceLow
         exp_alerts: []
-      - eval_time: 3h
+      - eval_time: 7h
         alertname: LonghornDiskFillingUp
         exp_alerts:
           - exp_labels:
@@ -121,7 +157,35 @@ tests:
             exp_annotations:
               summary: /opt will cross Longhorn's 25% free-space minimum within 24h.
               description: >-
-                At the last 6h's rate /opt will have -16% free in 24h.
+                At the last 6h's rate /opt will have 0% free in 24h.
+                It holds Longhorn's disk and containerd images; the usual causes are unused container images and
+                Longhorn snapshots. See the runbook for the cleanup commands and the Longhorn minimum setting.
+              runbook_url: https://github.com/Serubin/flux-infra/blob/main/infrastructure/longhorn/README.md#disk-space-on-opt
+
+  - name: slow fill renders the projection
+    interval: 1m
+    input_series:
+      # 0.39 falling 0.005/h; 0.355 after 7h
+      - series: 'node_filesystem_free_bytes{job="node-exporter", mountpoint="/opt", device="/dev/mapper/prod--node-data", fstype="ext4", namespace="default", instance="195.154.107.106:9100"}'
+        values: '468000000000-100000000x420'
+      - series: 'node_filesystem_size_bytes{job="node-exporter", mountpoint="/opt", device="/dev/mapper/prod--node-data", fstype="ext4", namespace="default", instance="195.154.107.106:9100"}'
+        values: '1200000000000x420'
+    alert_rule_test:
+      - eval_time: 7h
+        alertname: LonghornDiskFillingUp
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: node-exporter
+              mountpoint: /opt
+              device: /dev/mapper/prod--node-data
+              fstype: ext4
+              namespace: default
+              instance: 195.154.107.106:9100
+            exp_annotations:
+              summary: /opt will cross Longhorn's 25% free-space minimum within 24h.
+              description: >-
+                At the last 6h's rate /opt will have 23.5% free in 24h.
                 It holds Longhorn's disk and containerd images; the usual causes are unused container images and
                 Longhorn snapshots. See the runbook for the cleanup commands and the Longhorn minimum setting.
               runbook_url: https://github.com/Serubin/flux-infra/blob/main/infrastructure/longhorn/README.md#disk-space-on-opt

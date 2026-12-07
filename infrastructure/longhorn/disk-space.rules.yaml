@@ -42,8 +42,11 @@ spec:
         - alert: LonghornDiskFillingUp
           expr: |
             (
-              predict_linear(node_filesystem_free_bytes{job="node-exporter", mountpoint="/opt"}[6h], 24 * 3600)
-                / node_filesystem_size_bytes{job="node-exporter", mountpoint="/opt"}
+              clamp_min(
+                predict_linear(node_filesystem_free_bytes{job="node-exporter", mountpoint="/opt"}[6h], 24 * 3600)
+                  / node_filesystem_size_bytes{job="node-exporter", mountpoint="/opt"},
+                0
+              )
               < 0.25
             )
             and

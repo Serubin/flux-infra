@@ -58,7 +58,7 @@ Longhorn computes `free / size`, which includes ext4's root reserve, so `df`'s U
 kubectl -n longhorn-system get nodes.longhorn.io -o yaml   # diskStatus.*.storageAvailable / storageMaximum
 ```
 
-Or the alert's PromQL: `node_filesystem_free_bytes{mountpoint="/opt"} / node_filesystem_size_bytes{mountpoint="/opt"}`.
+Or the alert's PromQL: `node_filesystem_free_bytes{job="node-exporter", mountpoint="/opt"} / node_filesystem_size_bytes{job="node-exporter", mountpoint="/opt"}`.
 
 ### Where it went
 
