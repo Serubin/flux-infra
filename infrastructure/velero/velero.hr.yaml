@@ -28,12 +28,8 @@ spec:
       tag: v1.18.5
     initContainers:
       - name: velero-plugin-for-aws
-        # Pinned to v1.14.0: v1.14.1's aws-sdk-go-v2 emits an x-amz-tagging header
-        # that Backblaze B2 rejects (HTTP 400 InvalidArgument), failing every backup
-        # at the velero-backup.json upload. Renovate is capped at <=1.14.0
-        # (.github/renovate.json) until upstream releases the conditional-Tagging
-        # fix (velero-plugin-for-aws commit 8dbd6b8).
-        image: velero/velero-plugin-for-aws:v1.14.0
+        # Plugin 1.15.x requires Velero 1.19; Renovate caps it at <1.15.0 (.github/renovate.json).
+        image: velero/velero-plugin-for-aws:v1.14.5
         imagePullPolicy: IfNotPresent
         volumeMounts:
           - mountPath: /target
