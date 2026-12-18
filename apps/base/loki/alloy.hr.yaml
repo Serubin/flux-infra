@@ -24,6 +24,15 @@ spec:
   values:
     crds:
       create: false
+    rbac:
+      rules:
+        - apiGroups: [""]
+          resources: ["pods"]
+          verbs: ["get", "list", "watch"]
+      clusterRules:
+        - apiGroups: [""]
+          resources: ["pods/log"]
+          verbs: ["get"]
     controller:
       type: daemonset
       tolerations:
