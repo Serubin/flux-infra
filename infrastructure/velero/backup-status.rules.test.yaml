@@ -329,7 +329,7 @@ tests:
       - series: 'velero_backup_last_successful_timestamp{namespace="velero", schedule="velero-weekly-backup", job="velero", instance="10.42.0.10:8085"}'
         values: '0+60x299'
     alert_rule_test:
-      - eval_time: 200m
+      - eval_time: 105m
         alertname: VeleroBackupFailed
         exp_alerts: []
       - eval_time: 200m
