@@ -26,6 +26,8 @@ if [ "$opt_out" = true ]; then
 fi
 
 # Substitution is on: Flux would rewrite any ${...} in the data.
-exprs=$(printf '%s\n' "$cm" | yq -r '.data[]' | grep -oE '\$\{[^}]*\}' | sort -u || true)
+data=$(printf '%s\n' "$cm" | yq -r '.data[]') || fail "yq could not read the hook ConfigMap data"
+# grep exits 1 for no match, which is the passing case; anything higher is an error.
+exprs=$(printf '%s\n' "$data" | { grep -oE '\$\{[^}]*\}' || [ $? -eq 1 ]; } | sort -u) || fail "could not scan the hook ConfigMap data"
 [ -z "$exprs" ] || fail "$key is not disabled and Flux would rewrite: $(printf '%s' "$exprs" | tr '\n' ' ')"
 echo PASS

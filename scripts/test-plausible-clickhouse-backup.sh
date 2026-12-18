@@ -188,7 +188,7 @@ ch "$full" --query "INSERT INTO plausible.t SELECT number FROM numbers(1000)"
 fullhook() { docker exec "$full" /bin/sh /etc/clickhouse-backup-hook/pre-backup.sh 2>&1; }
 seed_out=$(fullhook) || fail "could not seed the full volume: $(printf '%s' "$seed_out" | sed "s/$pass/<redacted>/g")"
 seed_ts=$(printf '%s\n' "$seed_out" | grep -E '^clickhouse backup [0-9]{8}T[0-9]{6}Z [^ ]+$' | awk '{print $3}' || true)
-[ -n "$seed_ts" ] || fail "could not seed the full volume: $seed_out"
+[ -n "$seed_ts" ] || fail "could not seed the full volume: $(printf '%s' "$seed_out" | sed "s/$pass/<redacted>/g")"
 # Fill with complete copies, then one more attempt that fails part-way and leaves a partial dump.
 docker exec -e seed_ts="$seed_ts" "$full" sh -c 'r=/var/lib/clickhouse-backups
 cp -a "$r/$seed_ts" /tmp/seed && rm /tmp/seed/COMPLETE
