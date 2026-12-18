@@ -153,7 +153,6 @@
         "/^(docker\\.io\\/)?kutt\\/kutt$/",
         "loki",
         "/^(docker\\.io\\/)?grafana\\/loki$/",
-        "/^(docker\\.io\\/)?kiwigrid\\/k8s-sidecar$/",
         "alloy",
         "reviewdog/action-yamllint"
       ],
