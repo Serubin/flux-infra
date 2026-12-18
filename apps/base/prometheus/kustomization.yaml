@@ -4,4 +4,5 @@ namespace: default
 resources:
   - prometheus.sops.yaml
   - alertmanager.sops.yaml
+  - grafana-sidecar.role.yaml
   - prometheus.hr.yaml
