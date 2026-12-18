@@ -91,13 +91,18 @@ spec:
             gnetId: 11835
             revision: 1
             datasource: Prometheus
+      rbac:
+        namespaced: true
+        useExistingRole: grafana-sidecar
       sidecar:
         dashboards:
           enabled: true
-          searchNamespace: ALL
+          resource: configmap
+          searchNamespace: default
         datasources:
           enabled: true
-          searchNamespace: ALL
+          resource: configmap
+          searchNamespace: default
       serviceMonitor:
         enabled: true
       ingress:
