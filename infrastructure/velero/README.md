@@ -55,13 +55,14 @@ Prometheus (`app.kubernetes.io/name: prometheus`) is skipped by the hourly and d
 
 ## Alerts
 
-`VeleroBackupFailed` follows `velero_backup_last_status{schedule}`, which is 0 once a scheduled backup ends `PartiallyFailed`, `Failed` or `FailedValidation` and returns to 1 on the next `Completed` one. Ad-hoc backups (`schedule=""`) are ignored.
+Ad-hoc backups (`schedule=""`) are ignored. The `velero_backup_last_status` gauge is not used: the controller resets it to 1 every minute.
 
-- **warning:** fires 5 minutes after the first failed scheduled backup and stays until a later run succeeds.
-- **critical:** the last backup failed and the schedule has had no success for two periods plus 30 minutes (hourly 2h30m, daily 48h30m, weekly 14d30m), so two runs in a row failed. Schedules not named in the rule get the warning only.
-- `VeleroMetricsMissing` fires when `velero_backup_last_status` for the hourly schedule is absent for 30 minutes, which means the ServiceMonitor is not scraping and the alerts above are blind.
+- `VeleroBackupFailed` (warning): a scheduled backup ended `PartiallyFailed`, `Failed` or `FailedValidation` in the last 15 minutes, from the failure counters. It fires on the first failure and resolves on its own.
+- `VeleroBackupStale` (warning): no successful backup for one period plus 30 minutes (hourly 1h30m, daily 24h30m, weekly 7d30m). It stays until a run succeeds.
+- `VeleroBackupStale` (critical): no successful backup for two periods plus 30 minutes (hourly 2h30m, daily 48h30m, weekly 14d30m), or no `velero_backup_last_successful_timestamp` at all for one of the three schedules. Schedules not named in the rules get `VeleroBackupFailed` only.
+- `VeleroMetricsMissing` fires when `velero_backup_attempt_total` for the hourly schedule is absent for 30 minutes, which means the ServiceMonitor is not scraping and the alerts above are blind.
 
-The gauges live in the controller's memory: after a restart `last_status` is 1 again until the next run, and the critical waits for one success.
+The success timestamp is rebuilt every minute from retained `Completed` backups, so it survives a restart until they expire (hourly 12h, daily 7d, weekly 10w).
 
 Find the cause:
 
