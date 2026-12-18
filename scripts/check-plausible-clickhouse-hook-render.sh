@@ -13,9 +13,10 @@ key=kustomize.toolkit.fluxcd.io/substitute
 sel='select(.kind=="ConfigMap" and .metadata.name=="plausible-clickhouse-backup-hook")'
 
 # Same path and flags as the prod-apps Kustomization.
-cm=$(kustomize build apps/prod --load-restrictor=LoadRestrictionsNone | yq "$sel")
-count=$(printf '%s\n' "$cm" | yq '.metadata.name' | grep -c . || true)
+built=$(kustomize build apps/prod --load-restrictor=LoadRestrictionsNone)
+count=$(printf '%s\n' "$built" | yq ea "[$sel] | length")
 [ "$count" = 1 ] || fail "expected exactly one plausible-clickhouse-backup-hook ConfigMap in apps/prod, found $count"
+cm=$(printf '%s\n' "$built" | yq "$sel")
 
 # Flux honours the opt-out as either an annotation or a label.
 if printf '%s\n' "$cm" | yq -e ".metadata.annotations[\"$key\"] == \"disabled\" or .metadata.labels[\"$key\"] == \"disabled\"" >/dev/null; then
