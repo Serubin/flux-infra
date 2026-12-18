@@ -27,7 +27,7 @@ spec:
     sidecar:
       image:
         repository: kiwigrid/k8s-sidecar
-        tag: 2.14.3
+        tag: 2.14.7
     loki:
       # The chart pins loki.image.tag below its appVersion; drop this once it catches up.
       image:
