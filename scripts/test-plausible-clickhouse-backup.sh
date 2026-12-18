@@ -8,17 +8,23 @@ set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
 
+# The bytes extracted below must be the bytes Flux deploys.
+scripts/check-plausible-clickhouse-hook-render.sh
+
 run_id="chbk-$$"
 tmp=$(mktemp -d)
 pass=$(openssl rand -hex 16)
 bk_vol="$run_id-backups"
 data_vol="$run_id-data"
 restore_vol="$run_id-restore-data"
-containers=("$run_id-main" "$run_id-restore" "$run_id-hookrun" "$run_id-hookstub")
+full_bk_vol="$run_id-full-backups"
+full_data_vol="$run_id-full-data"
+full_inodes=1024
+containers=("$run_id-main" "$run_id-restore" "$run_id-hookrun" "$run_id-hookstub" "$run_id-full")
 
 cleanup() {
   docker rm -f "${containers[@]}" >/dev/null 2>&1 || true
-  docker volume rm -f "$bk_vol" "$data_vol" "$restore_vol" >/dev/null 2>&1 || true
+  docker volume rm -f "$bk_vol" "$data_vol" "$restore_vol" "$full_bk_vol" "$full_data_vol" >/dev/null 2>&1 || true
   rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -41,9 +47,9 @@ pull() {
   docker pull "$image" >/dev/null 2>&1 || { sleep 5; docker pull "$image" >/dev/null; }
 }
 
-start_server() { # name data-volume
+start_server() { # name data-volume [backups-volume]
   docker create --name "$1" "${env_args[@]}" \
-    -v "$2:/var/lib/clickhouse" -v "$bk_vol:/var/lib/clickhouse-backups" "$image" >/dev/null
+    -v "$2:/var/lib/clickhouse" -v "${3:-$bk_vol}:/var/lib/clickhouse-backups" "$image" >/dev/null
   docker cp "$tmp/backup-disk.xml" "$1:/etc/clickhouse-server/config.d/backup-disk.xml"
   docker cp "$tmp/hook/." "$1:/etc/clickhouse-backup-hook/"
   docker start "$1" >/dev/null
@@ -146,6 +152,12 @@ assert_eq "$(docker exec "$restore" sh -c 'ls -1d /var/lib/clickhouse-backups/*/
 
 echo "INFO - BACKUP returning a non-BACKUP_CREATED status"
 hookstub="$run_id-hookstub"
+echo "INFO - failed run still prunes"
+# Old copies and a partial dump that only the pre-BACKUP prune can clear on a failing run.
+newest_two=$(docker exec "$restore" sh -c 'ls -1d /var/lib/clickhouse-backups/*/COMPLETE | sort | tail -n 2')
+docker exec "$restore" sh -c 'cd /var/lib/clickhouse-backups
+for d in 20200101T000000Z 20200102T000000Z 20200103T000000Z; do mkdir -p $d && touch $d/COMPLETE; done
+mkdir -p 20200104T000000Z/plausible'
 mkdir -p "$tmp/stub"
 cat >"$tmp/stub/clickhouse-client" <<'STUB'
 #!/bin/sh
@@ -160,6 +172,43 @@ docker cp "$tmp/stub/." "$hookstub:/stub/"
 if docker start -a "$hookstub" >"$tmp/stub.out" 2>&1; then fail "hook exited 0 on BACKUP_FAILED"; fi
 grep -qF 'exit 0, status BACKUP_FAILED' "$tmp/stub.out" || fail "no status diagnostic: $(sed "s/$pass/<redacted>/g" "$tmp/stub.out")"
 if grep -qF "$pass" "$tmp/stub.out"; then fail "password appeared in status-failure output"; fi
+assert_eq "$(docker exec "$restore" sh -c 'ls -1d /var/lib/clickhouse-backups/*/COMPLETE | sort | tail -n 2')" "$newest_two" "complete copies after status failure"
 assert_eq "$(docker exec "$restore" sh -c 'ls -1d /var/lib/clickhouse-backups/*/COMPLETE | wc -l' | tr -d ' ')" 2 "complete copies after status failure"
+docker exec "$restore" sh -c 'ls -d /var/lib/clickhouse-backups/2020010*' >/dev/null 2>&1 && fail "failed run left planted old copies behind"
+grep -qE 'pruned 4 stale entries' "$tmp/stub.out" || fail "no prune trace in failed-run output: $(sed "s/$pass/<redacted>/g" "$tmp/stub.out")"
+
+echo "INFO - full volume self-heals"
+# A tmpfs volume with an inode cap stands in for the PVC that ran out of inodes.
+docker volume create --driver local --opt type=tmpfs --opt device=tmpfs \
+  --opt o=size=256m,nr_inodes=$full_inodes,mode=1777 "$full_bk_vol" >/dev/null
+full="$run_id-full"
+start_server "$full" "$full_data_vol" "$full_bk_vol"
+ch "$full" --query "CREATE TABLE plausible.t (id UInt64) ENGINE = MergeTree ORDER BY id"
+ch "$full" --query "INSERT INTO plausible.t SELECT number FROM numbers(1000)"
+fullhook() { docker exec "$full" /bin/sh /etc/clickhouse-backup-hook/pre-backup.sh 2>&1; }
+seed_out=$(fullhook)
+seed_ts=$(printf '%s\n' "$seed_out" | grep -E '^clickhouse backup [0-9]{8}T[0-9]{6}Z [^ ]+$' | awk '{print $3}' || true)
+[ -n "$seed_ts" ] || fail "could not seed the full volume: $seed_out"
+# Fill with complete copies, then one more attempt that fails part-way and leaves a partial dump.
+docker exec -e seed_ts="$seed_ts" "$full" sh -c 'r=/var/lib/clickhouse-backups
+cp -a "$r/$seed_ts" /tmp/seed && rm /tmp/seed/COMPLETE
+i=1
+while [ "$i" -le 2000 ]; do
+  d=$r/$(printf "%08dT000000Z" $((20200000 + i)))
+  cp -a /tmp/seed "$d" 2>/dev/null && touch "$d/COMPLETE" 2>/dev/null || exit 0
+  i=$((i + 1))
+done
+exit 1' || fail "volume did not fill up"
+if docker exec "$full" touch /var/lib/clickhouse-backups/probe 2>/dev/null; then fail "volume is not full"; fi
+full_before=$(docker exec "$full" sh -c 'ls -1 /var/lib/clickhouse-backups | wc -l' | tr -d ' ')
+[ "$full_before" -gt 4 ] || fail "full volume holds only $full_before entries"
+sleep 1
+full_out=$(fullhook) || fail "hook did not recover on a full volume: $(printf '%s' "$full_out" | sed "s/$pass/<redacted>/g")"
+if printf '%s' "$full_out" | grep -qF "$pass"; then fail "password appeared in full-volume output"; fi
+full_ts=$(printf '%s\n' "$full_out" | grep -E '^clickhouse backup [0-9]{8}T[0-9]{6}Z [^ ]+$' | awk '{print $3}' || true)
+[ -n "$full_ts" ] || fail "no success line after healing: $full_out"
+assert_eq "$(docker exec "$full" sh -c 'ls -1d /var/lib/clickhouse-backups/*/COMPLETE | sort | tail -n 1 | cut -d/ -f5')" "$full_ts" "newest copy after healing"
+assert_eq "$(docker exec "$full" sh -c 'ls -1d /var/lib/clickhouse-backups/*/COMPLETE | wc -l' | tr -d ' ')" 2 "complete copies after healing"
+assert_eq "$(docker exec "$full" sh -c 'ls -1 /var/lib/clickhouse-backups | wc -l' | tr -d ' ')" 2 "entries after healing"
 
 echo PASS

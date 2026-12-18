@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+
+# Fails if Flux postBuild substitution on prod-apps could rewrite the plausible-clickhouse backup hook.
+# usage: scripts/check-plausible-clickhouse-hook-render.sh   (needs kustomize, yq; no cluster)
+
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+key=kustomize.toolkit.fluxcd.io/substitute
+sel='select(.kind=="ConfigMap" and .metadata.name=="plausible-clickhouse-backup-hook")'
+
+# Same path and flags as the prod-apps Kustomization.
+cm=$(kustomize build apps/prod --load-restrictor=LoadRestrictionsNone | yq "$sel")
+count=$(printf '%s\n' "$cm" | yq '.metadata.name' | grep -c . || true)
+[ "$count" = 1 ] || fail "expected exactly one plausible-clickhouse-backup-hook ConfigMap in apps/prod, found $count"
+
+# Flux honours the opt-out as either an annotation or a label.
+if printf '%s\n' "$cm" | yq -e ".metadata.annotations[\"$key\"] == \"disabled\" or .metadata.labels[\"$key\"] == \"disabled\"" >/dev/null; then
+  echo PASS
+  exit 0
+fi
+
+# Substitution is on: Flux would rewrite any ${...} in the data.
+exprs=$(printf '%s\n' "$cm" | yq -r '.data[]' | grep -oE '\$\{[^}]*\}' | sort -u || true)
+[ -z "$exprs" ] || fail "$key is not disabled and Flux would rewrite: $(printf '%s' "$exprs" | tr '\n' ' ')"
+echo PASS
