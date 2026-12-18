@@ -21,3 +21,4 @@ resources:
   - login-session
   - flows
   - account-email
+  - kubectl

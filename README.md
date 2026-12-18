@@ -156,6 +156,7 @@ flux bootstrap github \
 * Go one minor version at a time.
 * Stop k3s and back up `/var/lib/rancher/k3s/server/db/` and `/var/lib/rancher/k3s/server/token` first. Keep the copy private.
 * Pin the version with `k3sup install --k3s-version vX.Y.Z+k3s1 ...` or `INSTALL_K3S_VERSION`.
+* kubectl sign-in depends on `/etc/rancher/k3s/config.yaml.d/60-authentication.yaml` and its file; restore both on a rebuilt node (`infrastructure/kubectl-auth/README.md`).
 * Pass the same extra args again. Rerunning the installer without them drops them: Traefik comes back and the image GC args are lost. The current args are in the node's `k3s.io/node-args` annotation.
 
 To add the image GC args to an existing node without reinstalling, create this drop-in and restart k3s:

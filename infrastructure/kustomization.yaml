@@ -8,3 +8,4 @@ resources:
   - longhorn
   - backup
   - velero
+  - kubectl-auth
