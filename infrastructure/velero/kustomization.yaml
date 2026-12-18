@@ -5,3 +5,5 @@ resources:
   - namespace.yaml
   - velero.hr.yaml
   - maintenance.rules.yaml
+  - metrics.servicemonitor.yaml
+  - backup-status.rules.yaml
