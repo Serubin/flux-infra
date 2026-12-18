@@ -150,14 +150,14 @@ grep -q 'clickhouse backup ' "$tmp/down.out" && grep -qE 'failed: clickhouse-cli
   || fail "no failure diagnostic in server-down output: $(cat "$tmp/down.out")"
 assert_eq "$(docker exec "$restore" sh -c 'ls -1d /var/lib/clickhouse-backups/*/COMPLETE | wc -l' | tr -d ' ')" 2 "complete copies after failed run"
 
-echo "INFO - BACKUP returning a non-BACKUP_CREATED status"
-hookstub="$run_id-hookstub"
 echo "INFO - failed run still prunes"
 # Old copies and a partial dump that only the pre-BACKUP prune can clear on a failing run.
 newest_two=$(docker exec "$restore" sh -c 'ls -1d /var/lib/clickhouse-backups/*/COMPLETE | sort | tail -n 2')
 docker exec "$restore" sh -c 'cd /var/lib/clickhouse-backups
 for d in 20200101T000000Z 20200102T000000Z 20200103T000000Z; do mkdir -p $d && touch $d/COMPLETE; done
 mkdir -p 20200104T000000Z/plausible'
+echo "INFO - BACKUP returning a non-BACKUP_CREATED status"
+hookstub="$run_id-hookstub"
 mkdir -p "$tmp/stub"
 cat >"$tmp/stub/clickhouse-client" <<'STUB'
 #!/bin/sh
@@ -186,7 +186,7 @@ start_server "$full" "$full_data_vol" "$full_bk_vol"
 ch "$full" --query "CREATE TABLE plausible.t (id UInt64) ENGINE = MergeTree ORDER BY id"
 ch "$full" --query "INSERT INTO plausible.t SELECT number FROM numbers(1000)"
 fullhook() { docker exec "$full" /bin/sh /etc/clickhouse-backup-hook/pre-backup.sh 2>&1; }
-seed_out=$(fullhook)
+seed_out=$(fullhook) || fail "could not seed the full volume: $(printf '%s' "$seed_out" | sed "s/$pass/<redacted>/g")"
 seed_ts=$(printf '%s\n' "$seed_out" | grep -E '^clickhouse backup [0-9]{8}T[0-9]{6}Z [^ ]+$' | awk '{print $3}' || true)
 [ -n "$seed_ts" ] || fail "could not seed the full volume: $seed_out"
 # Fill with complete copies, then one more attempt that fails part-way and leaves a partial dump.

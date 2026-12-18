@@ -19,7 +19,8 @@ count=$(printf '%s\n' "$built" | yq ea "[$sel] | length")
 cm=$(printf '%s\n' "$built" | yq "$sel")
 
 # Flux honours the opt-out as either an annotation or a label.
-if printf '%s\n' "$cm" | yq -e ".metadata.annotations[\"$key\"] == \"disabled\" or .metadata.labels[\"$key\"] == \"disabled\"" >/dev/null; then
+opt_out=$(printf '%s\n' "$cm" | yq ".metadata.annotations[\"$key\"] == \"disabled\" or .metadata.labels[\"$key\"] == \"disabled\"")
+if [ "$opt_out" = true ]; then
   echo PASS
   exit 0
 fi
