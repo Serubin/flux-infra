@@ -60,7 +60,7 @@ Ad-hoc backups (`schedule=""`) are ignored. The `velero_backup_last_status` gaug
 - `VeleroBackupFailed` (warning): a scheduled backup ended `PartiallyFailed`, `Failed` or `FailedValidation` in the last 15 minutes, from the failure counters. It fires on the first failure and resolves on its own.
 - `VeleroBackupStale` (warning): no successful backup for one period plus 30 minutes (hourly 1h30m, daily 24h30m, weekly 7d30m). It stays until a run succeeds.
 - `VeleroBackupStale` (critical): no successful backup for two periods plus 30 minutes (hourly 2h30m, daily 48h30m, weekly 14d30m), or no `velero_backup_last_successful_timestamp` at all for one of the three schedules. Schedules not named in the rules get `VeleroBackupFailed` only.
-- `VeleroMetricsMissing` fires when `velero_backup_attempt_total` for the hourly schedule is absent for 30 minutes, which means the ServiceMonitor is not scraping and the alerts above are blind.
+- `VeleroMetricsMissing` fires when `velero_backup_attempt_total` for the hourly schedule is absent for 30 minutes, for example if the ServiceMonitor stops matching. `VeleroBackupFailed` cannot fire without Velero's counters; `VeleroBackupStale` still goes critical through its `absent()` branches once the success timestamps are absent too.
 
 The success timestamp is rebuilt every minute from retained `Completed` backups, so it survives a restart until they expire (hourly 12h, daily 7d, weekly 10w).
 
