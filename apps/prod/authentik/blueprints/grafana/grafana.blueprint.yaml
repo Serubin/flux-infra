@@ -29,7 +29,7 @@ data:
             - !Find [authentik_providers_oauth2.scopemapping, [scope_name, "openid"]]
             - !Find [authentik_providers_oauth2.scopemapping, [managed, "goauthentik.io/providers/oauth2/scope-email"]]
             - !Find [authentik_providers_oauth2.scopemapping, [scope_name, "profile"]]
-          
+
       # Create the Application
       - model: authentik_core.application
         id: grafana-app

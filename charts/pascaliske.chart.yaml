@@ -7,4 +7,3 @@ spec:
   interval: 30m
   url: https://charts.pascaliske.dev
   timeout: 2m
-

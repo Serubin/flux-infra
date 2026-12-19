@@ -20,4 +20,3 @@ patches:
     target:
       kind: Ingress
       name: plausible-ingress
-

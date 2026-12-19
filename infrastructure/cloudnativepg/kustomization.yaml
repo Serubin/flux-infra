@@ -3,6 +3,3 @@ kind: Kustomization
 namespace: default
 resources:
   - cloudnativepg.hr.yaml
-
-
-

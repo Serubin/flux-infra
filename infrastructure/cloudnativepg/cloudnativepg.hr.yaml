@@ -21,6 +21,3 @@ spec:
   values:
     monitoring:
       podMonitorEnabled: true
-
-
-

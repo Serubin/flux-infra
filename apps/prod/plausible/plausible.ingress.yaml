@@ -15,4 +15,3 @@ spec:
                 name: plausible-web
                 port:
                   number: 8000
-
