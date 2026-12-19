@@ -6,4 +6,4 @@ metadata:
 spec:
   interval: 30m
   timeout: 2m
-  url: https://vmware-tanzu.github.io/helm-charts
+  url: https://velero-io.github.io/helm-chart
