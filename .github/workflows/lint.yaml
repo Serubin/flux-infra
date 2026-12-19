@@ -22,12 +22,29 @@ jobs:
               - added|modified: "**.yaml"
               - added|modified: "**.yml"
               - "!.github/**"
+            lint_setup:
+              - ".github/workflows/lint.yaml"
+              - ".github/lint/**"
+      - name: List all YAML
+        if: ${{ steps.filter.outputs.lint_setup == 'true' }}
+        id: all
+        shell: bash
+        run: |
+          files=$(git -c core.quotePath=false ls-files -- '*.yaml' '*.yml' ':!.github' | tr '\n' ' ')
+          echo "files=$files" >> "$GITHUB_OUTPUT"
       - name: Lint files
-        if: ${{ steps.filter.outputs.yaml == 'true' }}
-        uses: reviewdog/action-yamllint@v1.26
+        if: ${{ steps.filter.outputs.yaml == 'true' || steps.filter.outputs.lint_setup == 'true' }}
+        uses: reviewdog/action-yamllint@v1.26.4
         with:
           # reviewdog treats warnings as errors, so yamllint has to drop them
-          yamllint_flags: "--no-warnings -c .github/lint/.yamllint.yaml ${{ steps.filter.outputs.yaml_files }}"
+          yamllint_flags: "--no-warnings -c .github/lint/.yamllint.yaml ${{ steps.all.outputs.files || steps.filter.outputs.yaml_files }}"
           fail_level: any
           # The default hides errors reported on lines the PR did not add
           filter_mode: nofilter
+      # The action ignores yamllint's exit status, so a crash or a rejected config passes above
+      - name: Check yamllint's exit status
+        if: ${{ steps.filter.outputs.lint_setup == 'true' }}
+        uses: reviewdog/action-yamllint@v1.26.4
+        with:
+          entrypoint: yamllint
+          args: "--no-warnings -c .github/lint/.yamllint.yaml ${{ steps.all.outputs.files }}"
