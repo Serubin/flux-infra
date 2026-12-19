@@ -9,4 +9,3 @@ spec:
       initdb:
         secret:
           name: authentik-secrets
-
