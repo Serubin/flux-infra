@@ -1,0 +1,80 @@
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: velero-backup-status
+spec:
+  groups:
+    - name: velero-backup-status
+      rules:
+        # The controller never resets these counters, so a failed run always shows as an increase.
+        # Ad-hoc backups carry schedule="" and are ignored.
+        - alert: VeleroBackupFailed
+          expr: |
+            (sum by (namespace, schedule) (increase(velero_backup_partial_failure_total{schedule!=""}[15m])) > 0)
+            or
+            (sum by (namespace, schedule) (increase(velero_backup_failure_total{schedule!=""}[15m])) > 0)
+            or
+            (sum by (namespace, schedule) (increase(velero_backup_validation_failure_total{schedule!=""}[15m])) > 0)
+          for: 0m
+          labels:
+            severity: warning
+          annotations:
+            summary: A Velero backup of {{ $labels.schedule }} did not complete.
+            description: >-
+              A backup of schedule {{ $labels.schedule }} ended PartiallyFailed, Failed or FailedValidation.
+              Run `velero backup get` and `velero backup describe <name> --details` to find the cause.
+            runbook_url: https://github.com/Serubin/flux-infra/blob/main/infrastructure/velero/README.md#alerts
+        # Thresholds are one schedule period plus 30m for run time.
+        - alert: VeleroBackupStale
+          expr: |
+            (time() - max by (namespace, schedule) (velero_backup_last_successful_timestamp{schedule="velero-hourly-backup"}) > 3600 + 1800)
+            or
+            (time() - max by (namespace, schedule) (velero_backup_last_successful_timestamp{schedule="velero-daily-backup"}) > 86400 + 1800)
+            or
+            (time() - max by (namespace, schedule) (velero_backup_last_successful_timestamp{schedule="velero-weekly-backup"}) > 7 * 86400 + 1800)
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Velero schedule {{ $labels.schedule }} has no recent successful backup.
+            description: >-
+              Schedule {{ $labels.schedule }} has not completed a backup for more than one period, so its last run failed or did not run.
+              Run `velero backup get` and `velero backup describe <name> --details` to find the cause.
+            runbook_url: https://github.com/Serubin/flux-infra/blob/main/infrastructure/velero/README.md#alerts
+        # Same alertname as the warning so the Alertmanager inhibit rule hides the warning.
+        # Thresholds are two periods plus 30m; an absent timestamp means no Completed backup is retained.
+        - alert: VeleroBackupStale
+          expr: |
+            (time() - max by (namespace, schedule) (velero_backup_last_successful_timestamp{schedule="velero-hourly-backup"}) > 2 * 3600 + 1800)
+            or
+            (time() - max by (namespace, schedule) (velero_backup_last_successful_timestamp{schedule="velero-daily-backup"}) > 2 * 86400 + 1800)
+            or
+            (time() - max by (namespace, schedule) (velero_backup_last_successful_timestamp{schedule="velero-weekly-backup"}) > 14 * 86400 + 1800)
+            or
+            absent(velero_backup_last_successful_timestamp{namespace="velero", schedule="velero-hourly-backup"})
+            or
+            absent(velero_backup_last_successful_timestamp{namespace="velero", schedule="velero-daily-backup"})
+            or
+            absent(velero_backup_last_successful_timestamp{namespace="velero", schedule="velero-weekly-backup"})
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: Velero schedule {{ $labels.schedule }} has no recovery point for two periods.
+            description: >-
+              Schedule {{ $labels.schedule }} has produced no successful backup for more than two periods, or none is retained.
+              Run `velero backup get` and `velero backup describe <name> --details` to find the cause.
+            runbook_url: https://github.com/Serubin/flux-infra/blob/main/infrastructure/velero/README.md#alerts
+        # Dead-man check: without this series the rules above stay silent, for example if the ServiceMonitor stops matching.
+        - alert: VeleroMetricsMissing
+          expr: absent(velero_backup_attempt_total{namespace="velero", schedule="velero-hourly-backup"})
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: Prometheus has no Velero backup metrics.
+            description: >-
+              velero_backup_attempt_total has been absent for 30 minutes, so failed backups would not alert.
+              Check the velero-metrics ServiceMonitor and that the velero Service exposes http-monitoring.
+            runbook_url: https://github.com/Serubin/flux-infra/blob/main/infrastructure/velero/README.md#alerts

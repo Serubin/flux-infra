@@ -8,6 +8,9 @@ Velero backs up workload data with **filesystem backups** (Kopia uploader) to **
 |------|---------|
 | [namespace.yaml](namespace.yaml) | `velero` namespace |
 | [velero.hr.yaml](velero.hr.yaml) | HelmRelease (controller, node agent, BSL, AWS plugin, and `Schedule` CRs via chart `values.schedules`) |
+| [metrics.servicemonitor.yaml](metrics.servicemonitor.yaml) | ServiceMonitor scraping the controller's `http-monitoring` port (:8085) |
+| [backup-status.rules.yaml](backup-status.rules.yaml) | Alerts for failed scheduled backups; tests in [backup-status.rules.test.yaml](backup-status.rules.test.yaml) |
+| [maintenance.rules.yaml](maintenance.rules.yaml) | Alert for stale repo maintenance |
 
 ## Cluster secrets (Flux `postBuild`)
 
@@ -49,6 +52,33 @@ All three also reference the `velero-resource-policies` ConfigMap (chart `values
 The policies also skip CNPG data volumes (`cnpg.io/pvcRole: PG_DATA`) in every schedule. Velero copies files one by one while Postgres is running, so the copy is not a consistent point-in-time image, and these volumes produced over half the repo's daily churn. Databases are restored from the pg_dump volume (`cnpg-backups-pvc`, see `infrastructure/backup/`), which is still backed up.
 
 Prometheus (`app.kubernetes.io/name: prometheus`) is skipped by the hourly and daily schedules and kept only in the weekly one, which uses `velero-resource-policies-weekly`. TSDB compaction rewrites several GB of blocks a day, so hourly copies were mostly churn. Restoring from an hourly or daily backup brings Prometheus back empty; restore it from the latest weekly backup instead if its history matters.
+
+## Alerts
+
+Ad-hoc backups (`schedule=""`) are ignored. The `velero_backup_last_status` gauge is not used: the controller resets it to 1 every minute.
+
+- `VeleroBackupFailed` (warning): a scheduled backup ended `PartiallyFailed`, `Failed` or `FailedValidation` in the last 15 minutes, from the failure counters. It fires on the first failure and resolves on its own.
+- `VeleroBackupStale` (warning): no successful backup for one period plus 30 minutes (hourly 1h30m, daily 24h30m, weekly 7d30m). It stays until a run succeeds.
+- `VeleroBackupStale` (critical): no successful backup for two periods plus 30 minutes (hourly 2h30m, daily 48h30m, weekly 14d30m), or no `velero_backup_last_successful_timestamp` at all for one of the three schedules. Schedules not named in the rules get `VeleroBackupFailed` only.
+- `VeleroMetricsMissing` fires when `velero_backup_attempt_total` for the hourly schedule is absent for 30 minutes, which means the ServiceMonitor is not scraping and the alerts above are blind.
+
+The success timestamp is rebuilt every minute from retained `Completed` backups, so it survives a restart until they expire (hourly 12h, daily 7d, weekly 10w).
+
+Find the cause:
+
+```bash
+velero backup get | grep -v Completed
+velero backup describe <backup> --details
+velero backup logs <backup>
+```
+
+Run the rule tests with the extracted spec next to the test file, as for Longhorn's `disk-space.rules.test.yaml`:
+
+```bash
+d=$(mktemp -d); yq e '.spec' infrastructure/velero/backup-status.rules.yaml > "$d/backup-status.rules.yaml"
+cp infrastructure/velero/backup-status.rules.test.yaml "$d/"
+docker run --rm -v "$d:/w" -w /w --entrypoint promtool prom/prometheus:v3.16.0 test rules backup-status.rules.test.yaml
+```
 
 ## Plausible ClickHouse
 

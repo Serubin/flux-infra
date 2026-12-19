@@ -1,0 +1,360 @@
+# usage: extract `.spec` of backup-status.rules.yaml next to this file, then `promtool test rules backup-status.rules.test.yaml`
+# Gauges and counters are modelled as Velero exposes them: counters only move on a finished backup and the
+# success timestamp is the completion time of the latest Completed backup. `0+60xN` is "succeeded just now".
+rule_files:
+  - backup-status.rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - name: healthy hourly schedule
+    interval: 1m
+    input_series:
+      - series: 'velero_backup_attempt_total{namespace="velero", schedule="velero-hourly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0x59 1x59 2x60'
+      - series: 'velero_backup_success_total{namespace="velero", schedule="velero-hourly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0x59 1x59 2x60'
+      - series: 'velero_backup_partial_failure_total{namespace="velero", schedule="velero-hourly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0x179'
+      - series: 'velero_backup_failure_total{namespace="velero", schedule="velero-hourly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0x179'
+      - series: 'velero_backup_validation_failure_total{namespace="velero", schedule="velero-hourly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0x179'
+      - series: 'velero_backup_last_successful_timestamp{namespace="velero", schedule="velero-hourly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0x59 3600x59 7200x60'
+      - series: 'velero_backup_last_successful_timestamp{namespace="velero", schedule="velero-daily-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0+60x179'
+      - series: 'velero_backup_last_successful_timestamp{namespace="velero", schedule="velero-weekly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0+60x179'
+    alert_rule_test:
+      - eval_time: 150m
+        alertname: VeleroBackupFailed
+        exp_alerts: []
+      - eval_time: 150m
+        alertname: VeleroBackupStale
+        exp_alerts: []
+      - eval_time: 150m
+        alertname: VeleroMetricsMissing
+        exp_alerts: []
+
+  - name: one PartiallyFailed hourly run fires at once and stale warns until the next success
+    interval: 1m
+    input_series:
+      - series: 'velero_backup_attempt_total{namespace="velero", schedule="velero-hourly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0x59 1x59 2x60'
+      - series: 'velero_backup_partial_failure_total{namespace="velero", schedule="velero-hourly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0x59 1x120'
+      - series: 'velero_backup_last_successful_timestamp{namespace="velero", schedule="velero-hourly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0x119 7200x60'
+      - series: 'velero_backup_last_successful_timestamp{namespace="velero", schedule="velero-daily-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0+60x179'
+      - series: 'velero_backup_last_successful_timestamp{namespace="velero", schedule="velero-weekly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0+60x179'
+    alert_rule_test:
+      - eval_time: 59m
+        alertname: VeleroBackupFailed
+        exp_alerts: []
+      - eval_time: 61m
+        alertname: VeleroBackupFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: velero
+              schedule: velero-hourly-backup
+            exp_annotations: &failed_hourly
+              summary: A Velero backup of velero-hourly-backup did not complete.
+              description: >-
+                A backup of schedule velero-hourly-backup ended PartiallyFailed, Failed or FailedValidation.
+                Run `velero backup get` and `velero backup describe <name> --details` to find the cause.
+              runbook_url: https://github.com/Serubin/flux-infra/blob/main/infrastructure/velero/README.md#alerts
+      - eval_time: 80m
+        alertname: VeleroBackupFailed
+        exp_alerts: []
+      - eval_time: 94m
+        alertname: VeleroBackupStale
+        exp_alerts: []
+      - eval_time: 98m
+        alertname: VeleroBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: velero
+              schedule: velero-hourly-backup
+            exp_annotations: &stale_warning_hourly
+              summary: Velero schedule velero-hourly-backup has no recent successful backup.
+              description: >-
+                Schedule velero-hourly-backup has not completed a backup for more than one period, so its last run failed or did not run.
+                Run `velero backup get` and `velero backup describe <name> --details` to find the cause.
+              runbook_url: https://github.com/Serubin/flux-infra/blob/main/infrastructure/velero/README.md#alerts
+      - eval_time: 121m
+        alertname: VeleroBackupStale
+        exp_alerts: []
+
+  - name: two failed hourly runs escalate to critical after for
+    interval: 1m
+    input_series:
+      - series: 'velero_backup_attempt_total{namespace="velero", schedule="velero-hourly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0x59 1x59 2x181'
+      - series: 'velero_backup_partial_failure_total{namespace="velero", schedule="velero-hourly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0x59 1x59 2x181'
+      - series: 'velero_backup_last_successful_timestamp{namespace="velero", schedule="velero-hourly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0x299'
+      - series: 'velero_backup_last_successful_timestamp{namespace="velero", schedule="velero-daily-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0+60x299'
+      - series: 'velero_backup_last_successful_timestamp{namespace="velero", schedule="velero-weekly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0+60x299'
+    alert_rule_test:
+      - eval_time: 125m
+        alertname: VeleroBackupFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: velero
+              schedule: velero-hourly-backup
+            exp_annotations: *failed_hourly
+      - eval_time: 154m
+        alertname: VeleroBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: velero
+              schedule: velero-hourly-backup
+            exp_annotations: *stale_warning_hourly
+      - eval_time: 200m
+        alertname: VeleroBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: velero
+              schedule: velero-hourly-backup
+            exp_annotations: *stale_warning_hourly
+          - exp_labels:
+              severity: critical
+              namespace: velero
+              schedule: velero-hourly-backup
+            exp_annotations:
+              summary: Velero schedule velero-hourly-backup has no recovery point for two periods.
+              description: >-
+                Schedule velero-hourly-backup has produced no successful backup for more than two periods, or none is retained.
+                Run `velero backup get` and `velero backup describe <name> --details` to find the cause.
+              runbook_url: https://github.com/Serubin/flux-infra/blob/main/infrastructure/velero/README.md#alerts
+
+  - name: a Failed run fires
+    interval: 1m
+    input_series:
+      - series: 'velero_backup_attempt_total{namespace="velero", schedule="velero-hourly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0x29 1x30'
+      - series: 'velero_backup_failure_total{namespace="velero", schedule="velero-hourly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0x29 1x30'
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: VeleroBackupFailed
+        exp_alerts: []
+      - eval_time: 31m
+        alertname: VeleroBackupFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: velero
+              schedule: velero-hourly-backup
+            exp_annotations: *failed_hourly
+
+  - name: a FailedValidation run fires
+    interval: 1m
+    input_series:
+      - series: 'velero_backup_attempt_total{namespace="velero", schedule="velero-hourly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0x29 1x30'
+      - series: 'velero_backup_validation_failure_total{namespace="velero", schedule="velero-hourly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0x29 1x30'
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: VeleroBackupFailed
+        exp_alerts: []
+      - eval_time: 31m
+        alertname: VeleroBackupFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: velero
+              schedule: velero-hourly-backup
+            exp_annotations: *failed_hourly
+
+  - name: a counter reset does not fire but a failure after it does
+    interval: 1m
+    input_series:
+      - series: 'velero_backup_attempt_total{namespace="velero", schedule="velero-hourly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '5x29 0x10 1x30'
+      - series: 'velero_backup_partial_failure_total{namespace="velero", schedule="velero-hourly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '5x29 0x10 1x30'
+    alert_rule_test:
+      - eval_time: 32m
+        alertname: VeleroBackupFailed
+        exp_alerts: []
+      - eval_time: 42m
+        alertname: VeleroBackupFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: velero
+              schedule: velero-hourly-backup
+            exp_annotations: *failed_hourly
+      - eval_time: 60m
+        alertname: VeleroBackupFailed
+        exp_alerts: []
+
+  - name: a failed daily run stays a warning at 25h
+    interval: 1m
+    input_series:
+      - series: 'velero_backup_attempt_total{namespace="velero", schedule="velero-hourly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0x1700'
+      - series: 'velero_backup_last_successful_timestamp{namespace="velero", schedule="velero-hourly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0+60x1700'
+      - series: 'velero_backup_last_successful_timestamp{namespace="velero", schedule="velero-daily-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0x1700'
+      - series: 'velero_backup_last_successful_timestamp{namespace="velero", schedule="velero-weekly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0+60x1700'
+    alert_rule_test:
+      - eval_time: 24h
+        alertname: VeleroBackupStale
+        exp_alerts: []
+      - eval_time: 25h
+        alertname: VeleroBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: velero
+              schedule: velero-daily-backup
+            exp_annotations:
+              summary: Velero schedule velero-daily-backup has no recent successful backup.
+              description: >-
+                Schedule velero-daily-backup has not completed a backup for more than one period, so its last run failed or did not run.
+                Run `velero backup get` and `velero backup describe <name> --details` to find the cause.
+              runbook_url: https://github.com/Serubin/flux-infra/blob/main/infrastructure/velero/README.md#alerts
+
+  - name: a weekly schedule warns after a week and escalates after two
+    interval: 1m
+    input_series:
+      - series: 'velero_backup_attempt_total{namespace="velero", schedule="velero-hourly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0x20400'
+      - series: 'velero_backup_last_successful_timestamp{namespace="velero", schedule="velero-hourly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0+60x20400'
+      - series: 'velero_backup_last_successful_timestamp{namespace="velero", schedule="velero-daily-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0+60x20400'
+      - series: 'velero_backup_last_successful_timestamp{namespace="velero", schedule="velero-weekly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0x20400'
+    alert_rule_test:
+      - eval_time: 167h
+        alertname: VeleroBackupStale
+        exp_alerts: []
+      - eval_time: 170h
+        alertname: VeleroBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: velero
+              schedule: velero-weekly-backup
+            exp_annotations: &stale_warning_weekly
+              summary: Velero schedule velero-weekly-backup has no recent successful backup.
+              description: >-
+                Schedule velero-weekly-backup has not completed a backup for more than one period, so its last run failed or did not run.
+                Run `velero backup get` and `velero backup describe <name> --details` to find the cause.
+              runbook_url: https://github.com/Serubin/flux-infra/blob/main/infrastructure/velero/README.md#alerts
+      - eval_time: 336h
+        alertname: VeleroBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: velero
+              schedule: velero-weekly-backup
+            exp_annotations: *stale_warning_weekly
+      - eval_time: 337h
+        alertname: VeleroBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: velero
+              schedule: velero-weekly-backup
+            exp_annotations: *stale_warning_weekly
+          - exp_labels:
+              severity: critical
+              namespace: velero
+              schedule: velero-weekly-backup
+            exp_annotations:
+              summary: Velero schedule velero-weekly-backup has no recovery point for two periods.
+              description: >-
+                Schedule velero-weekly-backup has produced no successful backup for more than two periods, or none is retained.
+                Run `velero backup get` and `velero backup describe <name> --details` to find the cause.
+              runbook_url: https://github.com/Serubin/flux-infra/blob/main/infrastructure/velero/README.md#alerts
+
+  - name: a missing timestamp for a known schedule is critical after for
+    interval: 1m
+    input_series:
+      - series: 'velero_backup_attempt_total{namespace="velero", schedule="velero-hourly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0x29'
+      - series: 'velero_backup_last_successful_timestamp{namespace="velero", schedule="velero-hourly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0+60x29'
+      - series: 'velero_backup_last_successful_timestamp{namespace="velero", schedule="velero-weekly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0+60x29'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: VeleroBackupStale
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: VeleroBackupStale
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: velero
+              schedule: velero-daily-backup
+            exp_annotations:
+              summary: Velero schedule velero-daily-backup has no recovery point for two periods.
+              description: >-
+                Schedule velero-daily-backup has produced no successful backup for more than two periods, or none is retained.
+                Run `velero backup get` and `velero backup describe <name> --details` to find the cause.
+              runbook_url: https://github.com/Serubin/flux-infra/blob/main/infrastructure/velero/README.md#alerts
+
+  - name: ad-hoc backups are ignored
+    interval: 1m
+    input_series:
+      - series: 'velero_backup_attempt_total{namespace="velero", schedule="velero-hourly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0x299'
+      - series: 'velero_backup_failure_total{namespace="velero", schedule="", job="velero", instance="10.42.0.10:8085"}'
+        values: '0x99 1x200'
+      - series: 'velero_backup_last_successful_timestamp{namespace="velero", schedule="", job="velero", instance="10.42.0.10:8085"}'
+        values: '0x299'
+      - series: 'velero_backup_last_successful_timestamp{namespace="velero", schedule="velero-hourly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0+60x299'
+      - series: 'velero_backup_last_successful_timestamp{namespace="velero", schedule="velero-daily-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0+60x299'
+      - series: 'velero_backup_last_successful_timestamp{namespace="velero", schedule="velero-weekly-backup", job="velero", instance="10.42.0.10:8085"}'
+        values: '0+60x299'
+    alert_rule_test:
+      - eval_time: 105m
+        alertname: VeleroBackupFailed
+        exp_alerts: []
+      - eval_time: 200m
+        alertname: VeleroBackupStale
+        exp_alerts: []
+
+  - name: missing metrics fire only after 30m
+    interval: 1m
+    input_series:
+      - series: 'up{job="other"}'
+        values: '1x59'
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: VeleroMetricsMissing
+        exp_alerts: []
+      - eval_time: 31m
+        alertname: VeleroMetricsMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: velero
+              schedule: velero-hourly-backup
+            exp_annotations:
+              summary: Prometheus has no Velero backup metrics.
+              description: >-
+                velero_backup_attempt_total has been absent for 30 minutes, so failed backups would not alert.
+                Check the velero-metrics ServiceMonitor and that the velero Service exposes http-monitoring.
+              runbook_url: https://github.com/Serubin/flux-infra/blob/main/infrastructure/velero/README.md#alerts
