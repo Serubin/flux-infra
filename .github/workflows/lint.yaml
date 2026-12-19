@@ -15,14 +15,19 @@ jobs:
         id: filter
         with:
           list-files: shell
+          # A file must match a YAML pattern and no negated one
+          predicate-quantifier: some-with-excludes
           filters: |
             yaml:
               - added|modified: "**.yaml"
               - added|modified: "**.yml"
               - "!.github/**"
-              - "!**.md"
       - name: Lint files
         if: ${{ steps.filter.outputs.yaml == 'true' }}
         uses: reviewdog/action-yamllint@v1.26
         with:
-          yamllint_flags: "-c .github/lint/.yamllint.yaml ${{ steps.filter.outputs.yaml_files }}"
+          # reviewdog treats warnings as errors, so yamllint has to drop them
+          yamllint_flags: "--no-warnings -c .github/lint/.yamllint.yaml ${{ steps.filter.outputs.yaml_files }}"
+          fail_level: any
+          # The default hides errors reported on lines the PR did not add
+          filter_mode: nofilter
