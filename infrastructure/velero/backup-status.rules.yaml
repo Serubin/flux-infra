@@ -66,7 +66,8 @@ spec:
               Schedule {{ $labels.schedule }} has produced no successful backup for more than two periods, or none is retained.
               Run `velero backup get` and `velero backup describe <name> --details` to find the cause.
             runbook_url: https://github.com/Serubin/flux-infra/blob/main/infrastructure/velero/README.md#alerts
-        # Dead-man check: without this series the rules above stay silent, for example if the ServiceMonitor stops matching.
+        # Fires when the hourly attempt counter is absent, for example if the ServiceMonitor stops matching.
+        # VeleroBackupFailed cannot fire without Velero's counters; VeleroBackupStale still goes critical through absent().
         - alert: VeleroMetricsMissing
           expr: absent(velero_backup_attempt_total{namespace="velero", schedule="velero-hourly-backup"})
           for: 30m
