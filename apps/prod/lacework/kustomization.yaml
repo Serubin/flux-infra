@@ -3,6 +3,7 @@ kind: Kustomization
 namespace: default
 resources:
   - ../../base/lacework
+  - lacework-agent-token.secret.yaml
 patches:
   - path: lacework.hr.yaml
     target:
