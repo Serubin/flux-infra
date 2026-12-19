@@ -36,10 +36,13 @@ spec:
     postgresql:
       enabled: false
     server:
+      # /-/health/live/ queries Postgres, so a DB outage restarts the pod.
+      livenessProbe:
+        httpGet:
+          path: /outpost.goauthentik.io/ping
       ingress:
         enabled: true
         # Cluster must provide
         # hosts: will be set in prod
     # Cluster must provide
     # authentik.email: SMTP configuration
-

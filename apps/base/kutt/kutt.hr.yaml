@@ -50,12 +50,18 @@ spec:
                               secretKeyRef:
                                 name: kutt-auth-secrets
                                 key: KUTT_CLIENT_SECRET
+                        # Same as the image CMD, behind a wait: migrate exits 1 while the DB is down.
+                        command: ["/bin/sh", "-c"]
+                        args:
+                          - |
+                            until nc -z -w 2 "$DB_HOST" "$DB_PORT"; do echo "waiting for database"; sleep 2; done
+                            npm run migrate && npm start
                         startupProbe:
                           httpGet:
                             path: /api/v2/health
                             port: http
                           periodSeconds: 10
-                          failureThreshold: 30
+                          failureThreshold: 60
   values:
     image:
       repository: kutt/kutt
