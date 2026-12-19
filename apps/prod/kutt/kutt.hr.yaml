@@ -15,19 +15,8 @@ spec:
       valuesKey: NOREPLY_AUTH_EMAIL
       targetPath: kutt.mail.username
       optional: false
-    - kind: Secret
-      name: noreply-email-secrets
-      valuesKey: NOREPLY_PASSWORD
-      targetPath: kutt.mail.password
-      optional: false
-    # OIDC client secret is injected into the extraEnv list at the index of the
-    # OIDC_CLIENT_SECRET entry below. Reordering the list breaks this binding.
-    - kind: Secret
-      name: kutt-auth-secrets
-      valuesKey: KUTT_CLIENT_SECRET
-      targetPath: extraEnv[3].value
-      optional: false
   values:
+    revisionHistoryLimit: 0
     ingress:
       hosts:
         - host: s.serub.in
@@ -46,8 +35,8 @@ spec:
       jwt:
         existingSecret: kutt-secrets
       mail:
+        existingSecret: noreply-email-secrets
         reportEmail: "${ADMIN_EMAIL}"
-    # Order matters: extraEnv[3] is bound by `valuesFrom` above.
     extraEnv:
       - name: OIDC_ENABLED
         value: "true"
@@ -55,8 +44,6 @@ spec:
         value: "https://${OAUTH_URL}/application/o/kutt/"
       - name: OIDC_CLIENT_ID
         value: "kutt"
-      - name: OIDC_CLIENT_SECRET
-        value: "placeholder-overridden-by-valuesFrom"
       - name: OIDC_SCOPE
         value: "openid email profile"
       - name: OIDC_EMAIL_CLAIM
