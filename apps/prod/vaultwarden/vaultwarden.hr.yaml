@@ -31,7 +31,8 @@ spec:
       existingSecretKey: adminToken
     yubico:
       clientId: ${YUBICO_CLIENT_ID}
+      existingSecret: vaultwarden-yubico
       secretKey:
-        value: ${YUBICO_SECRET_KEY}
+        existingSecretKey: YUBICO_SECRET_KEY
     smtp:
       fromName: "Bitwarden @ Serubin.net"

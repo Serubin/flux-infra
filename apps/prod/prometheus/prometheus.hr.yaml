@@ -21,9 +21,9 @@ spec:
     crds: CreateReplace
   valuesFrom:
     - kind: Secret
-      name: grafana-auth-secrets
-      valuesKey: GRAFANA_CLIENT_SECRET
-      targetPath: grafana.env.GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET
+      name: noreply-email-secrets
+      valuesKey: NOREPLY_PASSWORD
+      targetPath: alertmanager.config.global.smtp_auth_password
       optional: false
     - kind: Secret
       name: alertmanager-secrets
@@ -42,7 +42,6 @@ spec:
           smtp_require_tls: true
           smtp_from: "${NOREPLY_SEND_EMAIL}"
           smtp_auth_username: "${NOREPLY_AUTH_EMAIL}"
-          smtp_auth_password: "${NOREPLY_PASSWORD}"
         route:
           group_by: ["alertname", "namespace"]
           group_wait: 30s
@@ -74,6 +73,12 @@ spec:
             equal: [namespace]
           - target_matchers: [alertname = "InfoInhibitor"]
     grafana:
+      revisionHistoryLimit: 0
+      envValueFrom:
+        GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET:
+          secretKeyRef:
+            name: grafana-auth-secrets
+            key: GRAFANA_CLIENT_SECRET
       env:
         GF_SERVER_ROOT_URL: https://grafana.${SECRET_DOMAIN}
         GF_AUTH_GENERIC_OAUTH_ENABLED: "true"

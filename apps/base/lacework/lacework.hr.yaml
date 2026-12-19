@@ -26,8 +26,6 @@ spec:
       enabled: true
     laceworkConfig:
       serverUrl: https://api.lacework.net
-      # Cluster must provide this
-      accessToken: ""
       containerEngineEndpoint: unix:///run/k3s/containerd/containerd.sock
       containerRuntime: containerd
       codeaware:

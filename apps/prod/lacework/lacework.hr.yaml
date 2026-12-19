@@ -6,4 +6,7 @@ metadata:
 spec:
   values:
     laceworkConfig:
-      accessToken: "${LACEWORK_TOKEN}"
+      accessToken:
+        existingSecret:
+          name: lacework-agent-token
+          key: LACEWORK_TOKEN

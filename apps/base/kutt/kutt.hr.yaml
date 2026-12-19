@@ -38,6 +38,18 @@ spec:
                   spec:
                     containers:
                       - name: kutt
+                        # The chart drops valueFrom in extraEnv and fixes the mail Secret key at MAIL_PASSWORD.
+                        env:
+                          - name: MAIL_PASSWORD
+                            valueFrom:
+                              secretKeyRef:
+                                name: noreply-email-secrets
+                                key: NOREPLY_PASSWORD
+                          - name: OIDC_CLIENT_SECRET
+                            valueFrom:
+                              secretKeyRef:
+                                name: kutt-auth-secrets
+                                key: KUTT_CLIENT_SECRET
                         startupProbe:
                           httpGet:
                             path: /api/v2/health

@@ -3,6 +3,7 @@ kind: Kustomization
 resources:
   - ../../base/vaultwarden
   - vaultwarden.sops.yaml
+  - vaultwarden-yubico.secret.yaml
 patches:
   - path: vaultwarden.hr.yaml
     target:
