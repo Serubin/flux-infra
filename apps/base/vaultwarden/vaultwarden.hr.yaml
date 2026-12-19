@@ -19,6 +19,22 @@ spec:
       repository: vaultwarden/server
       tag: "1.37.5-alpine"
     signupsAllowed: false
+    podAnnotations:
+      pre.hook.backup.velero.io/container: vaultwarden
+      pre.hook.backup.velero.io/command: '["/bin/sh", "/etc/vaultwarden-backup-hook/pre-backup.sh"]'
+      # Continue: Velero skips the whole pod, volume copy included, when a Fail hook errors.
+      pre.hook.backup.velero.io/on-error: Continue
+      pre.hook.backup.velero.io/timeout: 2m
+    extraVolumes:
+      - name: backup-hook
+        configMap:
+          name: vaultwarden-backup-hook
+          # A restore drill brings back the pod without its ConfigMaps; the mount must not block it.
+          optional: true
+    extraVolumeMounts:
+      - name: backup-hook
+        mountPath: /etc/vaultwarden-backup-hook
+        readOnly: true
     ingress:
       enabled: true
       class: ""

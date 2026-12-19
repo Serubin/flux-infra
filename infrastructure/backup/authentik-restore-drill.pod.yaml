@@ -1,0 +1,80 @@
+# Applied by hand to prove the newest Authentik dump restores (see README.md); deliberately not in kustomization.yaml.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: authentik-restore-drill
+  namespace: default
+  labels:
+    # app: cnpg-backup is what restrict-cnpg-backup-pvc-access admits, and it also lets the pod reach the live databases.
+    app: cnpg-backup
+    component: restore-drill
+  annotations:
+    backup.velero.io/backup-volumes-excludes: backups,scratch
+spec:
+  # No Secret and no service account token: the pod restores into its own Postgres on 127.0.0.1 and never needs a live credential.
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  restartPolicy: Never
+  # cnpg-backups-pvc is ReadWriteOnce; sharing the holder's node avoids a Multi-Attach error.
+  affinity:
+    podAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                app: cnpg-backup
+                component: pvc-holder
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 70
+    runAsGroup: 70
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: drill
+      image: postgres:18-alpine
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
+      command:
+        - sh
+        - -c
+        - |
+          set -eu
+          umask 077
+          # A password made here, used only against the throwaway server below.
+          head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' >/scratch/pw
+          initdb -D /scratch/pgdata -U postgres --auth=scram-sha-256 --pwfile=/scratch/pw >/dev/null
+          pg_ctl -D /scratch/pgdata -w -l /scratch/pg.log \
+            -o "-c listen_addresses=127.0.0.1 -c unix_socket_directories=/scratch -c fsync=off" start >/dev/null
+          export PGHOST=127.0.0.1 PGUSER=postgres PGPASSWORD="$(cat /scratch/pw)"
+          psql -d postgres -v ON_ERROR_STOP=1 -q -c 'CREATE ROLE authentik' -c 'CREATE DATABASE authentik OWNER authentik'
+
+          dump=$(ls -1t /backups/authentik/authentik-*.dump | head -1)
+          echo "restoring ${dump##*/}"
+          pg_restore -d authentik --no-owner --exit-on-error "$dump"
+
+          # Table names and row counts only; no row contents reach the log.
+          psql -d authentik -At -v ON_ERROR_STOP=1 -c "
+            SELECT table_name, (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I.%I', table_schema, table_name), false, true, '')))[1]::text
+            FROM information_schema.tables
+            WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
+            ORDER BY table_name" | tr '|' ' '
+          pg_ctl -D /scratch/pgdata -m fast stop >/dev/null
+          echo "drill complete"
+      volumeMounts:
+        - name: backups
+          mountPath: /backups
+          readOnly: true
+        - name: scratch
+          mountPath: /scratch
+  volumes:
+    - name: backups
+      persistentVolumeClaim:
+        claimName: cnpg-backups-pvc
+        readOnly: true
+    - name: scratch
+      emptyDir: {}

@@ -1,0 +1,68 @@
+# Applied by hand after the Vaultwarden restore (see ../README.md); deliberately in no kustomization.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sqlite-check
+  namespace: vaultwarden-restore-drill
+  labels:
+    velero.io/exclude-from-backup: "true"
+  annotations:
+    backup.velero.io/backup-volumes-excludes: data
+spec:
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  restartPolicy: Never
+  # The claim is ReadWriteOnce, so the pod has to land on the restored pod's node.
+  affinity:
+    podAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: vaultwarden
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: sqlite-check
+      image: python:3.13-alpine
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      command:
+        - python
+        - -I
+        - -c
+        - |
+          import glob, os, sqlite3, sys
+          snaps = sorted(glob.glob("/data/db_*.sqlite3"))
+          if not snaps:
+              sys.exit("FAIL: no db_*.sqlite3 snapshot in /data; the backup was taken without a successful hook run")
+          snap = snaps[-1]
+          if os.path.getsize(snap) == 0:
+              sys.exit("FAIL: snapshot %s is empty" % snap)
+          con = sqlite3.connect("file:%s?mode=ro&immutable=1" % snap, uri=True)
+          print("snapshot", snap.rsplit("/", 1)[1])
+          result = [row[0] for row in con.execute("PRAGMA integrity_check")]
+          print("integrity_check", result[0])
+          if result != ["ok"]:
+              sys.exit("FAIL: snapshot %s failed the integrity check" % snap)
+          tables = con.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").fetchall()
+          if not tables:
+              sys.exit("FAIL: snapshot %s has no tables" % snap)
+          for (t,) in tables:
+              print("rows", t, con.execute('SELECT count(*) FROM "%s"' % t).fetchone()[0])
+      volumeMounts:
+        - name: data
+          mountPath: /data
+          readOnly: true
+  volumes:
+    - name: data
+      persistentVolumeClaim:
+        claimName: vaultwarden-data-vaultwarden-0
+        readOnly: true

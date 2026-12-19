@@ -163,6 +163,80 @@ Velero restores the `backups` PVC contents. The `data` volume is not backed up, 
 
 `scripts/test-plausible-clickhouse-backup.sh` runs steps 3-5 and the hook itself against the pinned image in Docker.
 
+## Vaultwarden
+
+A live SQLite database (`db.sqlite3` plus its WAL) copied file by file is not a consistent image. A pre-backup hook on the pod (`apps/base/vaultwarden/vaultwarden-backup-hook.configmap.yaml`, wired by `pre.hook.backup.velero.io/*` annotations in `vaultwarden.hr.yaml`) runs the image's own `/vaultwarden backup`, which writes `db_<timestamp>.sqlite3` into `/data` with `VACUUM INTO`. The hook keeps the two newest non-empty snapshots and prunes only names that command produces, so `db.sqlite3` and the keys are never touched. A failed attempt's file is removed, and runs take a lock so that one run never removes another's. Two are kept so a second backup starting right after the first cannot delete the copy the first is still uploading. Snapshot names have one-second resolution and the command refuses to overwrite one, so the hook retries after a pause when the 02:00 hourly and daily schedules fire together. Velero still copies `/data` file by file afterwards, so the live files remain in the backup next to the snapshots.
+
+`on-error` is `Continue`. In Velero 1.18.5 (`pkg/backup/backup.go`, `handleItemBlockPreHooks`) a pod whose pre-hook fails with `Fail` is marked backed up and skipped, volume copy included, so `Fail` would turn a failed snapshot into no backup at all. With `Continue` the failure is logged (`kubectl -n velero exec deploy/velero -c velero -- /velero backup logs <backup> | grep -i hook`) and the file copy still runs.
+
+The ConfigMap carries `kustomize.toolkit.fluxcd.io/substitute: disabled` for the same reason as the ClickHouse hook, and its mount is `optional: true` so a restored pod without ConfigMaps can still start its init containers. `scripts/test-vaultwarden-backup.sh` runs the hook against the pinned image in Docker.
+
+**Rollout:** merging adds pod annotations, so Vaultwarden restarts once. Reconcile at :45-:55, clear of the :00 backups.
+
+### Restore drill
+
+Run the drill to prove a restore works before relying on one. It restores the newest backup into a scratch namespace and reads the snapshot with SQLite, without touching the live vault. Work from this repository's root. The `velero` commands run inside the server pod, so no local CLI is needed.
+
+Velero restores file-system volume data only through a restored pod, and the `longhorn` class uses `Retain`, so the scratch volume must be removed the same day: it is a full copy of the vault.
+
+1. Pick the newest completed backup that has a volume backup for the `vaultwarden-data` volume:
+
+   ```bash
+   kubectl -n velero exec deploy/velero -c velero -- /velero backup get -n velero
+   backup=<newest completed velero-hourly-backup-...>
+   kubectl -n velero exec deploy/velero -c velero -- /velero backup describe "$backup" -n velero --details | grep -B1 -A4 -i vaultwarden
+   ```
+
+2. Create the scratch namespace (labelled `baseline`, deny-all policy) and the empty `vaultwarden-svc` ServiceAccount. Without the account the API server rejects the restored pod, and the volume is never restored:
+
+   ```bash
+   kubectl apply -k infrastructure/velero/restore-drills/vaultwarden
+   ```
+
+3. Restore only the pod, claim and volume. Nothing restores an Ingress, ConfigMap or Secret, so the Vaultwarden container is expected not to start (`CreateContainerConfigError`); the restore helper init container still runs and fills the volume. For a pod volume backup Velero provisions a fresh volume instead of reusing the live one:
+
+   ```bash
+   kubectl -n velero exec deploy/velero -c velero -- /velero restore create vaultwarden-drill -n velero --from-backup "$backup" \
+     --include-namespaces default --namespace-mappings default:vaultwarden-restore-drill \
+     --include-resources pods,persistentvolumeclaims,persistentvolumes \
+     --selector app.kubernetes.io/name=vaultwarden
+   ```
+
+4. Wait for the restored claim to get a volume, then mark the scratch pod, claim and volume so the next hourly backup skips them:
+
+   ```bash
+   until [ -n "$(kubectl -n vaultwarden-restore-drill get pvc vaultwarden-data-vaultwarden-0 -o jsonpath='{.spec.volumeName}' 2>/dev/null)" ]; do sleep 2; done
+   bash scripts/vaultwarden-restore-drill.sh label vaultwarden-restore-drill
+   ```
+
+   The script prints the restored and live volume names, and changes nothing unless it can prove they differ. If it says `REFUSED`, stop the drill. If it says `FAILED`, the pod, claim or volume is not yet excluded from backups: run it again before going on.
+
+5. Wait for the volume data to arrive. The restore itself may report `PartiallyFailed` or `Completed` depending on how it treats the pod; the PodVolumeRestore is what matters:
+
+   ```bash
+   kubectl -n velero get podvolumerestores -l velero.io/restore-name=vaultwarden-drill
+   ```
+
+   Continue when its phase is `Completed`.
+
+6. Check the newest snapshot from a separate pod that has SQLite. It prints the integrity check and row counts only, and mounts the claim read-only on the restored pod's node:
+
+   ```bash
+   kubectl apply -f infrastructure/velero/restore-drills/vaultwarden-sqlite-check.pod.yaml
+   kubectl -n vaultwarden-restore-drill wait pod/sqlite-check --for=jsonpath='{.status.phase}'=Succeeded --timeout=3m
+   kubectl -n vaultwarden-restore-drill logs sqlite-check
+   ```
+
+   Expect `integrity_check ok` and row counts (`users`, `ciphers`, ...) close to the live vault's. The snapshot name carries its UTC time, which must match the backup's `Started` time: the hook is `on-error: Continue`, so an older name means that run's snapshot failed. If the wait times out, the logs say why.
+
+7. Clean up the same day. This deletes the namespace (pod, claim), the retained PV and its Longhorn volume, and checks that all three are gone:
+
+   ```bash
+   bash scripts/vaultwarden-restore-drill.sh cleanup vaultwarden-restore-drill
+   ```
+
+   It deletes nothing unless the restored volume is provably not the live one. If it stops part-way, it names what to check and remove by hand. The Velero `Restore` record can stay.
+
 ## Verification
 
 ```bash

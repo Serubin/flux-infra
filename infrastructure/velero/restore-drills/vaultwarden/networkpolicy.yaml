@@ -1,0 +1,11 @@
+# Nothing in or out: the restored pod and the check pod only touch the volume.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-all
+  namespace: vaultwarden-restore-drill
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
