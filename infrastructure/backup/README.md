@@ -227,7 +227,20 @@ pg_restore -h "$host" -U "$app" -d "$app" -c --if-exists --exit-on-error --singl
 
 Check a row count in one or two app tables, then `exit` and `kubectl -n default delete pod cnpg-restore`.
 
-`scripts/test-cnpg-pg-restore.sh` runs this snippet against a Postgres 18 container for an in-place restore and for a fresh database, and checks that the unfiltered command still fails.
+`scripts/test-cnpg-pg-restore.sh` runs this snippet against a Postgres 18 container for plausible and authentik, each as an in-place restore and into a fresh database, and checks that the unfiltered command still fails for plausible.
+
+### Authentik restore drill
+
+`authentik-restore-drill.pod.yaml` proves the newest Authentik dump restores without touching the live database. The pod starts a throwaway Postgres on `127.0.0.1` inside itself (data in an `emptyDir`, password generated at start), restores the newest `authentik-*.dump` into it and prints each table's row count. It mounts no Secret and no service account token, and it never reuses the snippet above, which targets the live database. It carries `app: cnpg-backup` to mount the dumps, and that label also lets it reach the live databases, which is why the host is hard-coded.
+
+```bash
+kubectl apply -f infrastructure/backup/authentik-restore-drill.pod.yaml
+kubectl -n default wait pod/authentik-restore-drill --for=jsonpath='{.status.phase}'=Succeeded --timeout=5m
+kubectl -n default logs authentik-restore-drill
+kubectl -n default delete pod authentik-restore-drill
+```
+
+Expect `drill complete` and non-zero counts for the core tables (`authentik_core_user`, `authentik_core_group`, `authentik_core_application`). `scripts/test-restore-drills.sh` runs the pod's script against a synthetic dump with no network.
 
 ---
 
@@ -241,6 +254,7 @@ Check a row count in one or two app tables, then `exit` and `kubectl -n default 
 | `cnpg-backup-pvc.vpol.yaml` | Kyverno policy restricting PVC access |
 | `cnpg-backup-holder.deployment.yaml` | Keeps the dump PVC mounted so Velero backs it up |
 | `cnpg-restore.pod.yaml` | Restore and inspection pod, applied by hand only (not in `kustomization.yaml`) |
+| `authentik-restore-drill.pod.yaml` | Throwaway-Postgres restore check of the newest Authentik dump, applied by hand only |
 
 ---
 

@@ -1,0 +1,56 @@
+# Velero pre-backup hook for vaultwarden. Mounted as a directory (no subPath) so edits reach
+# the running pod without a restart.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vaultwarden-backup-hook
+  namespace: default
+  annotations:
+    # The script's ${...} are shell expansions; prod-apps would otherwise rewrite them.
+    kustomize.toolkit.fluxcd.io/substitute: disabled
+data:
+  pre-backup.sh: |
+    #!/bin/sh
+    # usage: /bin/sh pre-backup.sh   (runs inside the vaultwarden container)
+    set -eu
+
+    # `vaultwarden backup` writes to its relative DATA_FOLDER (data/), so run from the image's WORKDIR.
+    cd /
+    dir=/data
+
+    # One run at a time, so whatever a failed attempt leaves behind is known to be its own.
+    exec 9>/tmp/pre-backup.lock
+    flock 9
+
+    # Only names the backup command produces match, so db.sqlite3 and the keys are never touched.
+    snapshots() { ls -1 "$dir" | grep -E '^db_[0-9]{8}_[0-9]{6}\.sqlite3$' || true; }
+
+    # Keep the two newest non-empty snapshots (the previous one may still be uploading), delete the rest.
+    prune() {
+      snapshots | sort -r | while read -r f; do [ ! -s "$dir/$f" ] || echo "$f"; done | sed -n '3,$p' | while read -r f; do
+        rm -f "${dir:?}/$f"
+      done
+    }
+
+    prune
+
+    # Snapshot names have one-second resolution and the command refuses to overwrite one, so a
+    # second backup starting in the same second retries after a pause.
+    n=0
+    while :; do
+      before=" $(snapshots | tr '\n' ' ')"
+      out=$(/vaultwarden backup 2>&1) && break
+      # A failed attempt can leave its file behind, empty when the disk is full.
+      for f in $(snapshots); do
+        case "$before" in *" $f "*) ;; *) rm -f "${dir:?}/$f" ;; esac
+      done
+      n=$((n + 1))
+      if [ "$n" -ge 3 ]; then
+        echo "vaultwarden backup failed after $n attempts: $out" >&2
+        exit 1
+      fi
+      sleep 1
+    done
+
+    prune
+    echo "$out"
