@@ -10,6 +10,17 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+      # The lint action splits its file list on spaces and keeps shell quotes, so other names go unlinted
+      - name: Check YAML file names
+        shell: bash
+        run: |
+          files=$(git -c core.quotePath=false ls-files -- '*.yaml' '*.yml' ':!.github')
+          bad=$(LC_ALL=C grep -E '^-|[^A-Za-z0-9._+:@%,/-]' <<<"$files") || [ $? -eq 1 ] ||
+            { echo "::error::Could not check YAML file names: grep failed"; exit 1; }
+          if [ -n "$bad" ]; then
+            sed 's|^|::error::Rename this file. CI can only lint YAML paths made of A-Z a-z 0-9 . _ + : @ % , / - and not starting with -: |' <<<"$bad"
+            exit 1
+          fi
       - name: Get changes
         uses: dorny/paths-filter@v4
         id: filter
