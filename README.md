@@ -48,7 +48,7 @@ Certain services have auto merging enabled, allowing the upstream repo to push t
 Authentik's chart version, in `apps/base/authentik/authentik.hr.yaml`, also sets the server version. Patches merge themselves 3 days after release. A new version line, such as 2026.8 to 2026.11, changes the database one way: merge it by hand, right after a fresh backup.
 
 ### Auto Deployment
-To enable auto deployment on upstream repos, this build workflow can be used. It creates a calver tag for every push to the main/default branch. This will be picked up by renovating and auto-deploying (usually, this functionality is a little buggy).
+To enable auto deployment on upstream repos, this build workflow can be used. It creates a calver tag for every push to the main/default branch. This will be picked up by renovating and auto-deploying (usually, this functionality is a little buggy). Updates to ghcr.io images open a PR as soon as Renovate sees them. Merge them by hand; only our own sites deploy themselves.
 
 <details>
     <summary>.github/workflows/build.yaml</summary>

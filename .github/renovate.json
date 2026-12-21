@@ -60,12 +60,19 @@
   ],
   "hostRules": [
     {
-      "matchHost": "ghcr.io",
+      "matchHost": "https://ghcr.io/v2/serubin/family-tree/",
       "username": "serubin",
       "password": "{{ secrets.GHCR_READ_TOKEN }}"
     }
   ],
   "packageRules": [
+    {
+      "description": "Without this, ghcr.io releases (no timestamp) wait on the dashboard: internalChecksFilter is ignored in rules that match on update type.",
+      "matchPackageNames": [
+        "/^ghcr\\.io\\//"
+      ],
+      "internalChecksFilter": "none"
+    },
     {
       "matchPackageNames": [
         "velero/velero-plugin-for-aws"

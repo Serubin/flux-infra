@@ -37,7 +37,7 @@ spec:
         - name: ghcr-pull-family-tree
       containers:
         - name: family-tree
-          image: ghcr.io/serubin/family-tree:2026.11.12@sha256:a8b4144a99dbc685d4e307b972722cd89f075a323cdb8be66fa8394b4ab25f01
+          image: ghcr.io/serubin/family-tree:2026.11.12
           ports:
             - name: web
               containerPort: 8787
