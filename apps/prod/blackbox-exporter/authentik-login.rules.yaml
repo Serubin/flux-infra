@@ -1,0 +1,63 @@
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: authentik-login
+  namespace: default
+spec:
+  groups:
+    - name: authentik-login
+      rules:
+        # Every step is its own annotation because the default email template collapses line breaks.
+        # The email's Alertmanager, Source and footer links need an Authentik login, so the text stands alone.
+        - alert: AuthentikLoginBroken
+          expr: probe_success{job="authentik-login"} == 0
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: Authentik login check {{ $labels.check }} has failed for 10 minutes.
+            description: >-
+              {{ if eq $labels.check "login-flow" }}Authentik cannot build the first step of the login flow, so nobody can start signing in.
+              {{- else if eq $labels.check "login-page" }}The login page does not load, so nobody can start signing in.
+              {{- else if eq $labels.check "oidc-discovery" }}Grafana's sign-in settings page on Authentik does not load, so signing in to apps that use OpenID fails.
+              {{- else if eq $labels.check "oidc-authorize" }}Authentik does not send an OpenID sign-in request to the login page, so signing in to apps that use OpenID fails.
+              {{- else if eq $labels.check "forward-auth" }}The login gate in front of Prometheus and Alertmanager does not send people to Authentik, so those pages cannot be opened.
+              {{- else }}A login check is failing.{{ end }}
+              The health endpoints can still look fine.
+            note: >-
+              The "View in Alertmanager", "Source" and footer links in this email need an Authentik login, which is down. Skip them.
+            step_1_check: >-
+              Open https://${OAUTH_URL}/if/flow/authentication-flow/ in a private window and try to sign in.
+            step_2_look: >-
+              Run kubectl -n default get pods | grep authentik, then kubectl -n default logs deploy/authentik-server --since=30m.
+            step_3_undo: >-
+              Open https://github.com/Serubin/flux-infra/pulls?q=is%3Apr+is%3Amerged+authentik
+              and look for an Authentik update merged shortly before this alert. If there is one, open it, press Revert and merge the new PR; Flux applies it within about 15 minutes.
+              If none merged recently, do not revert: use the runbook.
+            step_4_if_still_broken: >-
+              First run kubectl -n default get deploy authentik-server authentik-worker -o wide and kubectl -n default get helmrelease authentik.
+              If either image still shows the version the update brought, or the release is still in progress, the revert is not live: do not restore, use the runbook.
+              If both show the previous version and login still fails, the update probably changed the database: restore the last dump from before it, using the runbook.
+            runbook_url: https://github.com/Serubin/flux-infra/blob/main/apps/prod/blackbox-exporter/README.md#authentik-login-alert
+        - alert: AuthentikLoginCheckMissing
+          expr: |
+            absent(probe_success{job="authentik-login", check="login-flow"})
+            or absent(probe_success{job="authentik-login", check="login-page"})
+            or absent(probe_success{job="authentik-login", check="oidc-discovery"})
+            or absent(probe_success{job="authentik-login", check="oidc-authorize"})
+            or absent(probe_success{job="authentik-login", check="forward-auth"})
+          for: 15m
+          labels:
+            severity: warning
+            namespace: default
+          annotations:
+            summary: Authentik login check {{ $labels.check }} has reported nothing for 15 minutes.
+            description: >-
+              The check was deleted, is no longer selected by Prometheus, or the exporter is down.
+              Login may be fine, but it is not being watched.
+            note: >-
+              The "View in Alertmanager", "Source" and footer links in this email need an Authentik login, which may be down. Skip them.
+            step_1_look: >-
+              Run kubectl -n default get probe,pods | grep -E 'authentik-login|blackbox'.
+            runbook_url: https://github.com/Serubin/flux-infra/blob/main/apps/prod/blackbox-exporter/README.md#authentik-login-alert

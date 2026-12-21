@@ -71,7 +71,7 @@ spec:
             valid_status_codes: [302]
             fail_if_header_not_matches:
               - header: Location
-                regexp: '/if/flow/authentication-flow/\?next='
+                regexp: '^/if/flow/authentication-flow/\?'
         authentik_forward_auth:
           prober: http
           timeout: 8s

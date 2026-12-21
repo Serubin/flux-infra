@@ -1,0 +1,200 @@
+rule_files:
+  - authentik-login.rules.yaml
+evaluation_interval: 1m
+tests:
+  - name: a 5-minute outage of every check stays quiet
+    interval: 1m
+    input_series:
+      - series: 'probe_success{job="authentik-login", check="login-flow"}'
+        values: '1x10 0x5 1x20'
+      - series: 'probe_success{job="authentik-login", check="login-page"}'
+        values: '1x10 0x5 1x20'
+      - series: 'probe_success{job="authentik-login", check="oidc-discovery"}'
+        values: '1x10 0x5 1x20'
+      - series: 'probe_success{job="authentik-login", check="oidc-authorize"}'
+        values: '1x10 0x5 1x20'
+      - series: 'probe_success{job="authentik-login", check="forward-auth"}'
+        values: '1x10 0x5 1x20'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: AuthentikLoginBroken
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: AuthentikLoginBroken
+        exp_alerts: []
+  - name: one check failing for over 10 minutes fires, and recovery clears it
+    interval: 1m
+    input_series:
+      - series: 'probe_success{job="authentik-login", check="login-flow"}'
+        values: '1x5 0x15 1x10'
+      - series: 'probe_success{job="authentik-login", check="login-page"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: AuthentikLoginBroken
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: AuthentikLoginBroken
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: authentik-login
+              check: login-flow
+            exp_annotations:
+              summary: "Authentik login check login-flow has failed for 10 minutes."
+              description: "Authentik cannot build the first step of the login flow, so nobody can start signing in. The health endpoints can still look fine."
+              note: "The \"View in Alertmanager\", \"Source\" and footer links in this email need an Authentik login, which is down. Skip them."
+              step_1_check: "Open https://${OAUTH_URL}/if/flow/authentication-flow/ in a private window and try to sign in."
+              step_2_look: "Run kubectl -n default get pods | grep authentik, then kubectl -n default logs deploy/authentik-server --since=30m."
+              step_3_undo: "Open https://github.com/Serubin/flux-infra/pulls?q=is%3Apr+is%3Amerged+authentik and look for an Authentik update merged shortly before this alert. If there is one, open it, press Revert and merge the new PR; Flux applies it within about 15 minutes. If none merged recently, do not revert: use the runbook."
+              step_4_if_still_broken: "First run kubectl -n default get deploy authentik-server authentik-worker -o wide and kubectl -n default get helmrelease authentik. If either image still shows the version the update brought, or the release is still in progress, the revert is not live: do not restore, use the runbook. If both show the previous version and login still fails, the update probably changed the database: restore the last dump from before it, using the runbook."
+              runbook_url: "https://github.com/Serubin/flux-infra/blob/main/apps/prod/blackbox-exporter/README.md#authentik-login-alert"
+      - eval_time: 25m
+        alertname: AuthentikLoginBroken
+        exp_alerts: []
+  # Each check's series stops reporting; the other four keep reporting.
+  - name: the login-flow result going missing fires the missing-check warning
+    interval: 1m
+    input_series:
+      - series: 'probe_success{job="authentik-login", check="login-page"}'
+        values: '1x30'
+      - series: 'probe_success{job="authentik-login", check="oidc-discovery"}'
+        values: '1x30'
+      - series: 'probe_success{job="authentik-login", check="oidc-authorize"}'
+        values: '1x30'
+      - series: 'probe_success{job="authentik-login", check="forward-auth"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: AuthentikLoginCheckMissing
+        exp_alerts: []
+      - eval_time: 17m
+        alertname: AuthentikLoginCheckMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: default
+              job: authentik-login
+              check: login-flow
+            exp_annotations:
+              summary: "Authentik login check login-flow has reported nothing for 15 minutes."
+              description: "The check was deleted, is no longer selected by Prometheus, or the exporter is down. Login may be fine, but it is not being watched."
+              note: "The \"View in Alertmanager\", \"Source\" and footer links in this email need an Authentik login, which may be down. Skip them."
+              step_1_look: "Run kubectl -n default get probe,pods | grep -E 'authentik-login|blackbox'."
+              runbook_url: "https://github.com/Serubin/flux-infra/blob/main/apps/prod/blackbox-exporter/README.md#authentik-login-alert"
+  - name: the login-page result going missing fires the missing-check warning
+    interval: 1m
+    input_series:
+      - series: 'probe_success{job="authentik-login", check="login-flow"}'
+        values: '1x30'
+      - series: 'probe_success{job="authentik-login", check="oidc-discovery"}'
+        values: '1x30'
+      - series: 'probe_success{job="authentik-login", check="oidc-authorize"}'
+        values: '1x30'
+      - series: 'probe_success{job="authentik-login", check="forward-auth"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: AuthentikLoginCheckMissing
+        exp_alerts: []
+      - eval_time: 17m
+        alertname: AuthentikLoginCheckMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: default
+              job: authentik-login
+              check: login-page
+            exp_annotations:
+              summary: "Authentik login check login-page has reported nothing for 15 minutes."
+              description: "The check was deleted, is no longer selected by Prometheus, or the exporter is down. Login may be fine, but it is not being watched."
+              note: "The \"View in Alertmanager\", \"Source\" and footer links in this email need an Authentik login, which may be down. Skip them."
+              step_1_look: "Run kubectl -n default get probe,pods | grep -E 'authentik-login|blackbox'."
+              runbook_url: "https://github.com/Serubin/flux-infra/blob/main/apps/prod/blackbox-exporter/README.md#authentik-login-alert"
+  - name: the oidc-discovery result going missing fires the missing-check warning
+    interval: 1m
+    input_series:
+      - series: 'probe_success{job="authentik-login", check="login-flow"}'
+        values: '1x30'
+      - series: 'probe_success{job="authentik-login", check="login-page"}'
+        values: '1x30'
+      - series: 'probe_success{job="authentik-login", check="oidc-authorize"}'
+        values: '1x30'
+      - series: 'probe_success{job="authentik-login", check="forward-auth"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: AuthentikLoginCheckMissing
+        exp_alerts: []
+      - eval_time: 17m
+        alertname: AuthentikLoginCheckMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: default
+              job: authentik-login
+              check: oidc-discovery
+            exp_annotations:
+              summary: "Authentik login check oidc-discovery has reported nothing for 15 minutes."
+              description: "The check was deleted, is no longer selected by Prometheus, or the exporter is down. Login may be fine, but it is not being watched."
+              note: "The \"View in Alertmanager\", \"Source\" and footer links in this email need an Authentik login, which may be down. Skip them."
+              step_1_look: "Run kubectl -n default get probe,pods | grep -E 'authentik-login|blackbox'."
+              runbook_url: "https://github.com/Serubin/flux-infra/blob/main/apps/prod/blackbox-exporter/README.md#authentik-login-alert"
+  - name: the oidc-authorize result going missing fires the missing-check warning
+    interval: 1m
+    input_series:
+      - series: 'probe_success{job="authentik-login", check="login-flow"}'
+        values: '1x30'
+      - series: 'probe_success{job="authentik-login", check="login-page"}'
+        values: '1x30'
+      - series: 'probe_success{job="authentik-login", check="oidc-discovery"}'
+        values: '1x30'
+      - series: 'probe_success{job="authentik-login", check="forward-auth"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: AuthentikLoginCheckMissing
+        exp_alerts: []
+      - eval_time: 17m
+        alertname: AuthentikLoginCheckMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: default
+              job: authentik-login
+              check: oidc-authorize
+            exp_annotations:
+              summary: "Authentik login check oidc-authorize has reported nothing for 15 minutes."
+              description: "The check was deleted, is no longer selected by Prometheus, or the exporter is down. Login may be fine, but it is not being watched."
+              note: "The \"View in Alertmanager\", \"Source\" and footer links in this email need an Authentik login, which may be down. Skip them."
+              step_1_look: "Run kubectl -n default get probe,pods | grep -E 'authentik-login|blackbox'."
+              runbook_url: "https://github.com/Serubin/flux-infra/blob/main/apps/prod/blackbox-exporter/README.md#authentik-login-alert"
+  - name: the forward-auth result going missing fires the missing-check warning
+    interval: 1m
+    input_series:
+      - series: 'probe_success{job="authentik-login", check="login-flow"}'
+        values: '1x30'
+      - series: 'probe_success{job="authentik-login", check="login-page"}'
+        values: '1x30'
+      - series: 'probe_success{job="authentik-login", check="oidc-discovery"}'
+        values: '1x30'
+      - series: 'probe_success{job="authentik-login", check="oidc-authorize"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: AuthentikLoginCheckMissing
+        exp_alerts: []
+      - eval_time: 17m
+        alertname: AuthentikLoginCheckMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: default
+              job: authentik-login
+              check: forward-auth
+            exp_annotations:
+              summary: "Authentik login check forward-auth has reported nothing for 15 minutes."
+              description: "The check was deleted, is no longer selected by Prometheus, or the exporter is down. Login may be fine, but it is not being watched."
+              note: "The \"View in Alertmanager\", \"Source\" and footer links in this email need an Authentik login, which may be down. Skip them."
+              step_1_look: "Run kubectl -n default get probe,pods | grep -E 'authentik-login|blackbox'."
+              runbook_url: "https://github.com/Serubin/flux-infra/blob/main/apps/prod/blackbox-exporter/README.md#authentik-login-alert"
