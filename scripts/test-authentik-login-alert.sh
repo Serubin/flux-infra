@@ -226,13 +226,16 @@ recovered() { wait_for 300 "all five checks to pass again" all_pass; }
 # --- healthy
 info "waiting for Authentik to start and apply the blueprints"
 wait_for 300 "the server to answer" health_ok
+# Discovery applies the files in no fixed order, and a file that fails stays failed until the next scheduled run.
+apply_blueprints() {
+  local n
+  for n in flows grafana prometheus embedded-outpost; do
+    docker exec "$run-worker" ak apply_blueprint "/blueprints/custom/$n.yaml" >/dev/null 2>&1 || return 1
+  done
+}
+wait_for 600 "the blueprints to apply" apply_blueprints
 # A fresh database leaves the provider's grant types empty; prod's were filled by an upgrade.
-set_grants() { docker exec -i "$run-worker" ak shell -c 'from authentik.providers.oauth2.models import OAuth2Provider; p=OAuth2Provider.objects.get(client_id="grafana"); p.grant_types=["authorization_code","refresh_token"]; p.save()' >/dev/null 2>&1; }
-wait_for 300 "the blueprints to create the Grafana provider" set_grants
-# Discovery applies the files in no fixed order; the outpost binding needs the providers first.
-for n in flows grafana prometheus embedded-outpost; do
-  docker exec "$run-worker" ak apply_blueprint "/blueprints/custom/$n.yaml" >/dev/null 2>&1 || fail "could not apply the $n blueprint"
-done
+ak_shell 'from authentik.providers.oauth2.models import OAuth2Provider; p=OAuth2Provider.objects.get(client_id="grafana"); p.grant_types=["authorization_code","refresh_token"]; p.save()'
 wait_for 420 "all five checks to pass" all_pass
 echo "PASS healthy: all five checks pass"
 
