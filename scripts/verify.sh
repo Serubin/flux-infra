@@ -64,3 +64,18 @@ find . -type f -name $kustomize_config -print0 | while IFS= read -r -d $'\0' fil
       exit 1
     fi
 done
+
+echo "INFO - Checking where Authentik's version is set"
+authentik_base=apps/base/authentik/authentik.hr.yaml
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp -R apps "$work/apps"
+# A stand-in version in the base shows up in the build only if nothing overrides it.
+yq -i '.spec.chart.spec.version = "0.0.0-base"' "$work/$authentik_base"
+kustomize build "$work/apps/prod" "${kustomize_flags[@]}" | \
+  yq -e 'select(.kind == "HelmRelease" and .metadata.name == "authentik") |
+    .spec.chart.spec.version == "0.0.0-base" and
+    ([.spec.values.global.image, .spec.values.server.image, .spec.values.worker.image] | all_c(. == null))' > /dev/null || {
+  echo "ERROR - set Authentik's version only as the chart version in $authentik_base" >&2
+  exit 1
+}
