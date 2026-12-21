@@ -32,9 +32,6 @@ spec:
       optional: false
   values:
     global:
-      image:
-        repository: ghcr.io/goauthentik/server
-        tag: 2026.8.7
       envFrom:
         - secretRef:
             name: grafana-auth-secrets
