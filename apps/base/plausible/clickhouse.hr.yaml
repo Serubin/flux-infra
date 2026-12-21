@@ -27,7 +27,7 @@ spec:
           main:
             image:
               repository: clickhouse/clickhouse-server
-              tag: "26.11.25.11-alpine"
+              tag: "26.11.26.6-alpine"
             env:
               CLICKHOUSE_DB: plausible
               CLICKHOUSE_USER: plausible
