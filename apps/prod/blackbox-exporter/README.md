@@ -58,8 +58,9 @@ after a day.
 ### After a revert
 
 The same patch is not merged again, but the next one installs itself and may bring the
-break back. Until the cause is known, set `allowedVersions` on the Authentik rule in
-`.github/renovate.json`.
+break back. Until the cause is known, add a separate rule to `.github/renovate.json` with
+`matchPackageNames: ["authentik"]` and `allowedVersions`, and no `matchUpdateTypes`:
+Renovate rejects the two together, and a rejected config stops it for the whole repo.
 
 Until the change that makes the server image follow the chart version has merged, prod
 pins the image in `apps/prod/authentik/authentik.hr.yaml`. A chart-only update then
@@ -154,7 +155,8 @@ in one sitting.
    ```
 
    If the `authentik` HelmRelease still shows a failed upgrade from the broken period,
-   run `flux reconcile helmrelease authentik -n default`.
+   run `flux reconcile helmrelease authentik -n default --force`: the release has no
+   retries left, so a plain reconcile leaves it failed.
 
 The existing restore snippet in `infrastructure/backup/README.md` is not used here: it
 drops only what the dump contains, so it fails when an update added a table linked to an
