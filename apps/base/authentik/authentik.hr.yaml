@@ -8,7 +8,7 @@ spec:
   chart:
     spec:
       chart: authentik
-      version: 2026.11.1
+      version: 2026.8.7
       sourceRef:
         kind: HelmRepository
         name: authentik-charts
@@ -17,9 +17,6 @@ spec:
   dependsOn:
     - name: authentik-postgresql-cnpg
   values:
-    global:
-      image:
-        repository: ghcr.io/goauthentik/server
     authentik:
       enabled: true
       # Cluster must provide

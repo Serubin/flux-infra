@@ -138,8 +138,6 @@
     {
       "description": "Auto-merge minor updates once CI passes and the release is 3 days old. An explicit allowlist naming each chart and image, so a new dependency never joins it by accident.",
       "matchPackageNames": [
-        "authentik",
-        "/^ghcr\\.io\\/goauthentik\\/server$/",
         "vaultwarden",
         "/^(docker\\.io\\/)?vaultwarden\\/server$/",
         "plausible",
@@ -213,6 +211,30 @@
       "minimumReleaseAge": "3 days",
       "minimumReleaseAgeBehaviour": "timestamp-required",
       "internalChecksFilter": "none"
+    },
+    {
+      "description": "Authentik's chart version also sets the server version. Patches merge 3 days after release.",
+      "matchPackageNames": [
+        "authentik"
+      ],
+      "matchUpdateTypes": [
+        "patch"
+      ],
+      "minimumReleaseAge": "3 days"
+    },
+    {
+      "description": "A new Authentik version line changes the database one way: always merged by hand.",
+      "matchPackageNames": [
+        "authentik"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "major"
+      ],
+      "automerge": false,
+      "prBodyNotes": [
+        "This moves Authentik to a new version line. It changes the database one way, and going back means restoring a database dump. Merge it by hand, right after a fresh backup."
+      ]
     },
     {
       "description": "Critical services: always merged by hand.",

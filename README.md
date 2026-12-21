@@ -45,6 +45,8 @@ The following apps are installed on the clusters.
 The [Renovate](https://www.whitesourcesoftware.com/free-developer-tools/renovate) Bot will automatically create prs to update services.
 Certain services have auto merging enabled, allowing the upstream repo to push tags, which in turn will automatically deploy to cluster.
 
+Authentik's chart version, in `apps/base/authentik/authentik.hr.yaml`, also sets the server version. Patches merge themselves 3 days after release. A new version line, such as 2026.8 to 2026.11, changes the database one way: merge it by hand, right after a fresh backup.
+
 ### Auto Deployment
 To enable auto deployment on upstream repos, this build workflow can be used. It creates a calver tag for every push to the main/default branch. This will be picked up by renovating and auto-deploying (usually, this functionality is a little buggy).
 
