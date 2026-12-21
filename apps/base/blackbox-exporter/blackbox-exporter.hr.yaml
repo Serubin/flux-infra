@@ -1,0 +1,86 @@
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: blackbox-exporter
+  namespace: default
+spec:
+  interval: 5m
+  chart:
+    spec:
+      chart: prometheus-blackbox-exporter
+      version: 12.2.0
+      sourceRef:
+        kind: HelmRepository
+        name: prometheus-charts
+        namespace: default
+      interval: 5m
+  values:
+    fullnameOverride: blackbox-exporter
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        memory: 64Mi
+    config:
+      modules:
+        # Every module is IPv4-only, verifies the certificate and leaves redirects unfollowed.
+        # The Location of a 302 is the evidence for the authorize checks.
+        authentik_login_flow:
+          prober: http
+          timeout: 8s
+          http:
+            method: GET
+            preferred_ip_protocol: ip4
+            ip_protocol_fallback: false
+            follow_redirects: false
+            valid_status_codes: [200]
+            fail_if_body_not_matches_regexp:
+              - ak-stage-identification
+        authentik_login_page:
+          prober: http
+          timeout: 8s
+          http:
+            method: GET
+            preferred_ip_protocol: ip4
+            ip_protocol_fallback: false
+            follow_redirects: false
+            valid_status_codes: [200]
+            fail_if_body_not_matches_regexp:
+              - ak-flow-executor
+        authentik_oidc_discovery:
+          prober: http
+          timeout: 8s
+          http:
+            method: GET
+            preferred_ip_protocol: ip4
+            ip_protocol_fallback: false
+            follow_redirects: false
+            valid_status_codes: [200]
+            fail_if_body_not_matches_regexp:
+              - '"authorization_endpoint"\s*:\s*"https://'
+        authentik_oidc_authorize:
+          prober: http
+          timeout: 8s
+          http:
+            method: GET
+            preferred_ip_protocol: ip4
+            ip_protocol_fallback: false
+            follow_redirects: false
+            valid_status_codes: [302]
+            fail_if_header_not_matches:
+              - header: Location
+                regexp: '^/if/flow/authentication-flow/\?'
+        authentik_forward_auth:
+          prober: http
+          timeout: 8s
+          http:
+            method: GET
+            preferred_ip_protocol: ip4
+            ip_protocol_fallback: false
+            follow_redirects: false
+            valid_status_codes: [302]
+            fail_if_header_not_matches:
+              - header: Location
+                regexp: '/application/o/authorize/\?'

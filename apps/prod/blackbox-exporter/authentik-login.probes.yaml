@@ -1,0 +1,96 @@
+# Anonymous checks of the public login path; they hold no credentials. Alerts: authentik-login.rules.yaml.
+---
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: authentik-login-login-flow
+  namespace: default
+spec:
+  jobName: authentik-login
+  interval: 1m
+  scrapeTimeout: 10s
+  module: authentik_login_flow
+  prober:
+    url: blackbox-exporter.default.svc:9115
+  targets:
+    staticConfig:
+      static:
+        - "https://${OAUTH_URL}/api/v3/flows/executor/authentication-flow/?query="
+      labels:
+        check: login-flow
+---
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: authentik-login-login-page
+  namespace: default
+spec:
+  jobName: authentik-login
+  interval: 1m
+  scrapeTimeout: 10s
+  module: authentik_login_page
+  prober:
+    url: blackbox-exporter.default.svc:9115
+  targets:
+    staticConfig:
+      static:
+        - "https://${OAUTH_URL}/if/flow/authentication-flow/"
+      labels:
+        check: login-page
+---
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: authentik-login-oidc-discovery
+  namespace: default
+spec:
+  jobName: authentik-login
+  interval: 1m
+  scrapeTimeout: 10s
+  module: authentik_oidc_discovery
+  prober:
+    url: blackbox-exporter.default.svc:9115
+  targets:
+    staticConfig:
+      static:
+        - "https://${OAUTH_URL}/application/o/grafana/.well-known/openid-configuration"
+      labels:
+        check: oidc-discovery
+---
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: authentik-login-oidc-authorize
+  namespace: default
+spec:
+  jobName: authentik-login
+  interval: 1m
+  scrapeTimeout: 10s
+  module: authentik_oidc_authorize
+  prober:
+    url: blackbox-exporter.default.svc:9115
+  targets:
+    staticConfig:
+      static:
+        - "https://${OAUTH_URL}/application/o/authorize/?client_id=grafana&response_type=code&scope=openid&state=login-check&redirect_uri=https%3A%2F%2Fgrafana.${SECRET_DOMAIN}%2Flogin%2Fgeneric_oauth"
+      labels:
+        check: oidc-authorize
+---
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: authentik-login-forward-auth
+  namespace: default
+spec:
+  jobName: authentik-login
+  interval: 1m
+  scrapeTimeout: 10s
+  module: authentik_forward_auth
+  prober:
+    url: blackbox-exporter.default.svc:9115
+  targets:
+    staticConfig:
+      static:
+        - "https://prometheus.${SECRET_DOMAIN}/"
+      labels:
+        check: forward-auth
