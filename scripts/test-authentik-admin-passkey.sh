@@ -35,8 +35,10 @@ cases=(
   blueprint-reapply-successful
 )
 
-hr=apps/prod/authentik/authentik.hr.yaml
-ak_image=$(yq -r '.spec.values.global.image.repository + ":" + .spec.values.global.image.tag' "$hr")
+ak_tag=$(yq '.spec.values.global.image.tag // ""' apps/prod/authentik/authentik.hr.yaml)
+[ -n "$ak_tag" ] || ak_tag=$(yq '.spec.chart.spec.version' apps/base/authentik/authentik.hr.yaml)
+case "$ak_tag" in "" | null) fail "could not derive the Authentik version from apps/base/authentik/authentik.hr.yaml" ;; esac
+ak_image=ghcr.io/goauthentik/server:$ak_tag
 pg_image=$(yq -r '.spec.values.cluster.imageName' apps/base/authentik/postgres.hr.yaml)
 echo "INFO: authentik $ak_image"
 echo "INFO: postgres $pg_image"
