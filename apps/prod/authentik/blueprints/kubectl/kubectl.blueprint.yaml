@@ -1,0 +1,178 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kubectl-blueprint
+  namespace: default
+data:
+  kubectl.yaml: |
+    version: 1
+    metadata:
+      name: kubectl-oidc
+    entries:
+      # Same definition as the Ops group blueprint; `created` keeps whichever blueprint applies first from clashing.
+      - model: authentik_core.group
+        id: ops-group
+        state: created
+        identifiers:
+          name: Ops
+        attrs:
+          is_superuser: false
+      # created, not present, so membership edited in the UI survives re-apply; it starts empty.
+      - model: authentik_core.group
+        id: kubectl-admins-group
+        state: created
+        identifiers:
+          name: kubectl-admins
+        attrs:
+          is_superuser: false
+
+      # Refresh doesn't re-check app access or is_active, so each token's claims are recomputed here.
+      # Direct membership only; k3s rejects a token whose groups claim lacks the group.
+      - model: authentik_providers_oauth2.scopemapping
+        id: kubectl-scope
+        identifiers:
+          name: kubectl-groups
+        attrs:
+          scope_name: kubectl
+          expression: |
+            user = request.user
+            if not user.is_active:
+                return {"groups": []}
+            return {
+                "preferred_username": user.username,
+                "groups": [n for n in ["Ops"] if user.groups.filter(name=n).exists()],
+            }
+      - model: authentik_providers_oauth2.scopemapping
+        id: kubectl-admin-scope
+        identifiers:
+          name: kubectl-admin-groups
+        attrs:
+          scope_name: kubectl-admin
+          expression: |
+            user = request.user
+            if not user.is_active:
+                return {"groups": []}
+            return {
+                "preferred_username": user.username,
+                "groups": [n for n in ["kubectl-admins"] if user.groups.filter(name=n).exists()],
+            }
+
+      # Everyday kubectl (kubelogin): read-only for Ops. A CLI can't keep a secret, so strict loopback redirects are the control.
+      - model: authentik_providers_oauth2.oauth2provider
+        id: kubectl-provider
+        identifiers:
+          client_id: kubectl
+        attrs:
+          name: kubectl OAuth Provider
+          authorization_flow: !Find [authentik_flows.flow, [slug, provider-authorization]]
+          invalidation_flow: !Find [authentik_flows.flow, [slug, provider-invalidation]]
+          client_type: public
+          grant_types:
+            - authorization_code
+            - refresh_token
+          client_id: kubectl
+          include_claims_in_id_token: true
+          sub_mode: hashed_user_id
+          # k3s rejects an ID token that lives longer than 11 minutes (node/authentication-config.yaml).
+          access_token_validity: minutes=10
+          refresh_token_validity: days=7
+          # Rotate only in the last day, so parallel kubectl processes don't revoke each other's refresh token.
+          refresh_token_threshold: days=1
+          redirect_uris:
+            - matching_mode: strict
+              url: http://127.0.0.1:18000/
+          signing_key: !Find [authentik_crypto.certificatekeypair, [name, "authentik Self-signed Certificate"]]
+          property_mappings:
+            - !Find [authentik_providers_oauth2.scopemapping, [scope_name, "openid"]]
+            - !KeyOf kubectl-scope
+            - !Find [authentik_providers_oauth2.scopemapping, [managed, "goauthentik.io/providers/oauth2/scope-offline_access"]]
+      - model: authentik_core.application
+        id: kubectl-app
+        identifiers:
+          slug: kubectl
+        attrs:
+          name: kubectl
+          slug: kubectl
+          provider: !KeyOf kubectl-provider
+          meta_launch_url: blank://blank
+          meta_description: Read-only kubectl sign-in for the prod cluster
+          group: Ops
+          policy_engine_mode: any
+      - model: authentik_policies.policybinding
+        identifiers:
+          target: !KeyOf kubectl-app
+          group: !KeyOf ops-group
+          order: 0
+        attrs:
+          enabled: true
+
+      # Admin kubectl: cluster-admin, a fresh passkey for every token and no refresh grant.
+      - model: authentik_flows.flow
+        id: kubectl-admin-flow
+        identifiers:
+          slug: kubectl-admin-authorization
+        attrs:
+          name: Approve kubectl admin access
+          title: Approve cluster-admin kubectl access
+          designation: authorization
+          authentication: require_authenticated
+      # Denies a user with no passkey; threshold 0 means an earlier approval never skips the prompt.
+      - model: authentik_stages_authenticator_validate.authenticatorvalidatestage
+        id: kubectl-admin-passkey
+        identifiers:
+          name: kubectl-admin-passkey
+        attrs:
+          device_classes: [webauthn]
+          not_configured_action: deny
+          webauthn_user_verification: required
+          last_auth_threshold: seconds=0
+      - model: authentik_flows.flowstagebinding
+        identifiers:
+          target: !KeyOf kubectl-admin-flow
+          stage: !KeyOf kubectl-admin-passkey
+          order: 10
+        attrs:
+          re_evaluate_policies: false
+          evaluate_on_plan: true
+      - model: authentik_providers_oauth2.oauth2provider
+        id: kubectl-admin-provider
+        identifiers:
+          client_id: kubectl-admin
+        attrs:
+          name: kubectl-admin OAuth Provider
+          authorization_flow: !KeyOf kubectl-admin-flow
+          invalidation_flow: !Find [authentik_flows.flow, [slug, provider-invalidation]]
+          client_type: public
+          grant_types:
+            - authorization_code
+          client_id: kubectl-admin
+          include_claims_in_id_token: true
+          sub_mode: hashed_user_id
+          # k3s rejects an ID token that lives longer than 16 minutes (node/authentication-config.yaml).
+          access_token_validity: minutes=15
+          redirect_uris:
+            - matching_mode: strict
+              url: http://127.0.0.1:18001/
+          signing_key: !Find [authentik_crypto.certificatekeypair, [name, "authentik Self-signed Certificate"]]
+          property_mappings:
+            - !Find [authentik_providers_oauth2.scopemapping, [scope_name, "openid"]]
+            - !KeyOf kubectl-admin-scope
+      - model: authentik_core.application
+        id: kubectl-admin-app
+        identifiers:
+          slug: kubectl-admin
+        attrs:
+          name: kubectl admin
+          slug: kubectl-admin
+          provider: !KeyOf kubectl-admin-provider
+          meta_launch_url: blank://blank
+          meta_description: Cluster-admin kubectl sign-in for the prod cluster, passkey every time
+          group: Ops
+          policy_engine_mode: any
+      - model: authentik_policies.policybinding
+        identifiers:
+          target: !KeyOf kubectl-admin-app
+          group: !KeyOf kubectl-admins-group
+          order: 0
+        attrs:
+          enabled: true

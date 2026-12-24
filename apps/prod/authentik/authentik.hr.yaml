@@ -90,6 +90,7 @@ spec:
         - login-session-blueprint
         - flows-blueprint
         - account-email-blueprint
+        - kubectl-blueprint
     server:
       ingress:
         hosts:

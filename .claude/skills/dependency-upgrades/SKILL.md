@@ -5,7 +5,11 @@ description: Batch-process container image and Helm chart dependency PRs (Renova
 
 # Dependency upgrades (containers + Helm charts)
 
-Flux CD GitOps repo, single-node k3s prod cluster (`kubectl` context `default`).
+Flux CD GitOps repo, single-node k3s prod cluster. Once the laptop steps in
+`infrastructure/kubectl-auth/README.md` are done, `kubectl` context `default` is read-only and
+write commands below use `--context prod-admin`, which asks the user for a passkey, so hand
+them over to run rather than looping on them. Until then `default` is still the admin
+certificate and `prod-admin` does not exist: use `--context default` for writes too.
 Renovate opens one PR per image/chart bump. This skill turns a pile of those into a
 safe, verified upgrade pass:
 
@@ -105,7 +109,7 @@ Order the merges before proposing any. Hard rules learned here:
   crashlooping kustomize-controller:
   ```
   git checkout main -- clusters/prod/flux-system/gotk-components.yaml
-  kubectl apply -f clusters/prod/flux-system/gotk-components.yaml
+  kubectl --context prod-admin apply -f clusters/prod/flux-system/gotk-components.yaml
   ```
   Not `flux install --version=<old>` (the local CLI regenerates new-version manifests).
   Before merging a Flux minor, **audit manifests for `${...}` tokens** that aren't
@@ -122,7 +126,7 @@ Order the merges before proposing any. Hard rules learned here:
   authentik, nocodb rides kopia).
 - **DB-rolling changes** (`instances: 1` ⇒ hard downtime, no failover, ~10–60s per DB,
   sequential): trigger a fresh on-demand pg_dump immediately before
-  (`kubectl create job --from=cronjob/cnpg-pg-dump-backup <name> -n default`); gate each
+  (`kubectl --context prod-admin create job --from=cronjob/cnpg-pg-dump-backup <name> -n default`); gate each
   stage on **all clusters healthy + PG major version unchanged** before proceeding.
 
 Present risk per track. The user merges; monitor each.

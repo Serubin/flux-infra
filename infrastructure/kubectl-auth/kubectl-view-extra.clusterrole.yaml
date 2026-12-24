@@ -1,0 +1,56 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kubectl-view-extra
+rules:
+  # Named resources only: `view` never grants these, and a wildcard would pull in secrets and nodes/proxy.
+  - apiGroups: [""]
+    resources: [nodes, persistentvolumes]
+    verbs: [get, list, watch]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses]
+    verbs: [get, list, watch]
+  - apiGroups: [k3s.cattle.io]
+    resources: [addons]
+    verbs: [get, list, watch]
+  - apiGroups: [longhorn.io]
+    resources:
+      - backups
+      - backuptargets
+      - backupvolumes
+      - engineimages
+      - engines
+      - instancemanagers
+      - nodes
+      - replicas
+      - settings
+      - snapshots
+      - volumeattachments
+      - volumes
+    verbs: [get, list, watch]
+  # downloadrequests is left out: its status holds signed backup URLs.
+  - apiGroups: [velero.io]
+    resources:
+      - backuprepositories
+      - backups
+      - backupstoragelocations
+      - podvolumebackups
+      - schedules
+    verbs: [get, list, watch]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters]
+    verbs: [get, list, watch]
+  - apiGroups: [traefik.io]
+    resources: [ingressroutes, middlewares]
+    verbs: [get, list, watch]
+  - apiGroups: [monitoring.coreos.com]
+    resources:
+      - alertmanagers
+      - podmonitors
+      - prometheuses
+      - prometheusrules
+      - servicemonitors
+    verbs: [get, list, watch]
+  - apiGroups: [wgpolicyk8s.io]
+    resources: [clusterpolicyreports, policyreports]
+    verbs: [get, list, watch]
