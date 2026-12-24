@@ -7,15 +7,14 @@ spec:
   groups:
     - name: velero-backup-status
       rules:
-        # The controller never resets these counters, so a failed run always shows as an increase.
-        # Ad-hoc backups carry schedule="" and are ignored.
+        # Daily, weekly and unnamed schedules alert on the first failed run; ad-hoc backups carry schedule="" and are ignored.
         - alert: VeleroBackupFailed
           expr: |
-            (sum by (namespace, schedule) (increase(velero_backup_partial_failure_total{schedule!=""}[15m])) > 0)
+            (sum by (namespace, schedule) (increase(velero_backup_partial_failure_total{schedule!="", schedule!="velero-hourly-backup"}[15m])) > 0)
             or
-            (sum by (namespace, schedule) (increase(velero_backup_failure_total{schedule!=""}[15m])) > 0)
+            (sum by (namespace, schedule) (increase(velero_backup_failure_total{schedule!="", schedule!="velero-hourly-backup"}[15m])) > 0)
             or
-            (sum by (namespace, schedule) (increase(velero_backup_validation_failure_total{schedule!=""}[15m])) > 0)
+            (sum by (namespace, schedule) (increase(velero_backup_validation_failure_total{schedule!="", schedule!="velero-hourly-backup"}[15m])) > 0)
           for: 0m
           labels:
             severity: warning
@@ -25,11 +24,32 @@ spec:
               A backup of schedule {{ $labels.schedule }} ended PartiallyFailed, Failed or FailedValidation.
               Run `velero backup get` and `velero backup describe <name> --details` to find the cause.
             runbook_url: https://github.com/Serubin/flux-infra/blob/main/infrastructure/velero/README.md#alerts
-        # Thresholds are one schedule period plus 30m for run time.
+        # Hourly runs start at :00 and finish about :11, so a 90m window holds two consecutive runs but never the one before them.
+        # A series new in the window (restart, or first seen at 1) has no increase and counts as its highest value.
+        - alert: VeleroBackupFailed
+          expr: |
+            sum by (namespace, schedule) (
+              (
+                max_over_time(sum without () ({__name__=~"velero_backup_(partial_failure|failure|validation_failure)_total", schedule="velero-hourly-backup"})[90m:1m])
+                unless
+                sum without () ({__name__=~"velero_backup_(partial_failure|failure|validation_failure)_total", schedule="velero-hourly-backup"} offset 90m)
+              )
+              or
+              increase(sum without () ({__name__=~"velero_backup_(partial_failure|failure|validation_failure)_total", schedule="velero-hourly-backup"})[90m:1m])
+            ) >= 2
+          for: 0m
+          labels:
+            severity: warning
+          annotations:
+            summary: Two Velero backups of {{ $labels.schedule }} in a row did not complete.
+            description: >-
+              Two consecutive runs of schedule {{ $labels.schedule }} ended PartiallyFailed, Failed or FailedValidation.
+              Run `velero backup get` and `velero backup describe <name> --details` to find the cause.
+            runbook_url: https://github.com/Serubin/flux-infra/blob/main/infrastructure/velero/README.md#alerts
+        # Thresholds are one schedule period plus 30m for run time. Hourly has no warning: one failed run
+        # leaves 2h between successes, so only the critical rule below (2h30m) tells a stopped schedule from a single failure.
         - alert: VeleroBackupStale
           expr: |
-            (time() - max by (namespace, schedule) (velero_backup_last_successful_timestamp{schedule="velero-hourly-backup"}) > 3600 + 1800)
-            or
             (time() - max by (namespace, schedule) (velero_backup_last_successful_timestamp{schedule="velero-daily-backup"}) > 86400 + 1800)
             or
             (time() - max by (namespace, schedule) (velero_backup_last_successful_timestamp{schedule="velero-weekly-backup"}) > 7 * 86400 + 1800)
