@@ -45,7 +45,9 @@ data:
         attrs:
           re_evaluate_policies: true
           evaluate_on_plan: false
+          policy_engine_mode: all
       - model: authentik_flows.flowstagebinding
+        id: authentication-flow-login-binding
         identifiers:
           target: !KeyOf authentication-flow
           stage: !Find [authentik_stages_user_login.userloginstage, [name, default-authentication-login]]
@@ -67,6 +69,156 @@ data:
           order: 10
         attrs:
           failure_result: true
+
+      # Admins (superusers, Ops) must sign in with a passkey and get shorter remembered sessions.
+      # Return False from the policy to switch this off for everyone.
+      - model: authentik_policies_expression.expressionpolicy
+        id: admin-passkey-required
+        identifiers:
+          name: admin-passkey-required
+        attrs:
+          expression: |
+            user = request.user
+            if not getattr(user, "pk", None):
+                return False
+            return user.is_superuser or user.all_groups().filter(name="Ops").exists()
+      # Denies a user with no passkey; no configuration stage, so a stolen password can't enrol one.
+      - model: authentik_stages_authenticator_validate.authenticatorvalidatestage
+        id: admin-passkey-validation
+        identifiers:
+          name: admin-passkey-validation
+        attrs:
+          device_classes: [webauthn]
+          not_configured_action: deny
+          webauthn_user_verification: required
+          last_auth_threshold: seconds=0
+      - model: authentik_stages_user_login.userloginstage
+        id: admin-login
+        identifiers:
+          name: admin-login
+        attrs:
+          session_duration: seconds=0
+          remember_me_offset: days=7
+
+      # The old default-authentication-flow shares these stages and stays reachable by URL, so it gets the same guards.
+      - model: authentik_flows.flowstagebinding
+        id: default-authentication-flow-mfa-binding
+        identifiers:
+          target: !Find [authentik_flows.flow, [slug, default-authentication-flow]]
+          stage: !Find [authentik_stages_authenticator_validate.authenticatorvalidatestage, [name, default-authentication-mfa-validation]]
+          order: 30
+        attrs:
+          re_evaluate_policies: true
+          evaluate_on_plan: false
+          policy_engine_mode: all
+      - model: authentik_flows.flowstagebinding
+        id: default-authentication-flow-login-binding
+        identifiers:
+          target: !Find [authentik_flows.flow, [slug, default-authentication-flow]]
+          stage: !Find [authentik_stages_user_login.userloginstage, [name, default-authentication-login]]
+          order: 100
+        attrs:
+          re_evaluate_policies: true
+          evaluate_on_plan: false
+
+      - model: authentik_flows.flowstagebinding
+        id: authentication-flow-admin-passkey-binding
+        identifiers:
+          target: !KeyOf authentication-flow
+          stage: !KeyOf admin-passkey-validation
+          order: 40
+        attrs:
+          re_evaluate_policies: true
+          evaluate_on_plan: false
+      - model: authentik_flows.flowstagebinding
+        id: authentication-flow-admin-login-binding
+        identifiers:
+          target: !KeyOf authentication-flow
+          stage: !KeyOf admin-login
+          order: 110
+        attrs:
+          re_evaluate_policies: true
+          evaluate_on_plan: false
+      - model: authentik_flows.flowstagebinding
+        id: default-authentication-flow-admin-passkey-binding
+        identifiers:
+          target: !Find [authentik_flows.flow, [slug, default-authentication-flow]]
+          stage: !KeyOf admin-passkey-validation
+          order: 40
+        attrs:
+          re_evaluate_policies: true
+          evaluate_on_plan: false
+      - model: authentik_flows.flowstagebinding
+        id: default-authentication-flow-admin-login-binding
+        identifiers:
+          target: !Find [authentik_flows.flow, [slug, default-authentication-flow]]
+          stage: !KeyOf admin-login
+          order: 110
+        attrs:
+          re_evaluate_policies: true
+          evaluate_on_plan: false
+
+      # A policy error runs the admin stages for everyone and skips the others, so it fails closed.
+      - model: authentik_policies.policybinding
+        identifiers:
+          target: !KeyOf authentication-flow-admin-passkey-binding
+          policy: !KeyOf admin-passkey-required
+          order: 10
+        attrs:
+          failure_result: true
+      - model: authentik_policies.policybinding
+        identifiers:
+          target: !KeyOf authentication-flow-admin-login-binding
+          policy: !KeyOf admin-passkey-required
+          order: 10
+        attrs:
+          failure_result: true
+      - model: authentik_policies.policybinding
+        identifiers:
+          target: !KeyOf default-authentication-flow-admin-passkey-binding
+          policy: !KeyOf admin-passkey-required
+          order: 10
+        attrs:
+          failure_result: true
+      - model: authentik_policies.policybinding
+        identifiers:
+          target: !KeyOf default-authentication-flow-admin-login-binding
+          policy: !KeyOf admin-passkey-required
+          order: 10
+        attrs:
+          failure_result: true
+      - model: authentik_policies.policybinding
+        identifiers:
+          target: !KeyOf authentication-flow-mfa-binding
+          policy: !KeyOf admin-passkey-required
+          order: 20
+        attrs:
+          negate: true
+          failure_result: false
+      - model: authentik_policies.policybinding
+        identifiers:
+          target: !KeyOf authentication-flow-login-binding
+          policy: !KeyOf admin-passkey-required
+          order: 10
+        attrs:
+          negate: true
+          failure_result: false
+      - model: authentik_policies.policybinding
+        identifiers:
+          target: !KeyOf default-authentication-flow-mfa-binding
+          policy: !KeyOf admin-passkey-required
+          order: 20
+        attrs:
+          negate: true
+          failure_result: false
+      - model: authentik_policies.policybinding
+        identifiers:
+          target: !KeyOf default-authentication-flow-login-binding
+          policy: !KeyOf admin-passkey-required
+          order: 10
+        attrs:
+          negate: true
+          failure_result: false
 
       - model: authentik_flows.flow
         id: invalidation-flow
