@@ -503,30 +503,30 @@ def setup_users():
     Group.objects.filter(name="test-superusers").delete()
     su_group = Group.objects.create(name="test-superusers", is_superuser=True)
     return {
-        "viewer": make_user("viewer", [ops]),
-        "viewer-refresh": make_user("viewer-refresh", [ops]),
-        "viewer-group": make_user("viewer-group", [ops]),
-        "viewer-deact": make_user("viewer-deact", [ops]),
-        "viewer-long": make_user("viewer-long", [ops]),
+        "viewer": make_user("viewer", [ops], passkey=True),
+        "viewer-refresh": make_user("viewer-refresh", [ops], passkey=True),
+        "viewer-group": make_user("viewer-group", [ops], passkey=True),
+        "viewer-deact": make_user("viewer-deact", [ops], passkey=True),
+        "viewer-long": make_user("viewer-long", [ops], passkey=True),
         "viewer-pk": make_user("viewer-pk", [ops], passkey=True),
         "dual": make_user("dual", [ops, admins], passkey=True),
         "admin": make_user("admin", [admins], passkey=True),
         "admin-nopk": make_user("admin-nopk", [admins], totp=True),
         "plain": make_user("plain", []),
-        "superuser": make_user("superuser", [su_group]),
-        "mint": make_user("mint", [ops]),
+        "superuser": make_user("superuser", [su_group], passkey=True),
+        "mint": make_user("mint", [ops], passkey=True),
     }
 
 
-def warm_up(user):
+def warm_up(user, key):
     """k3s retries an issuer that was unreachable at its start, so wait until it trusts ours before testing."""
-    token = id_token(tokens(sign_in(user), "kubectl", scope="openid kubectl"))
+    token = id_token(tokens(sign_in(user, passkey=key), "kubectl", scope="openid kubectl"))
     wait_for(lambda: k8s(token, "GET", "/api/v1/nodes")[0] == 200, "k3s to reach the issuer", seconds=240)
 
 
 def main():
     u = setup_users()
-    warm_up(u["mint"][0])
+    warm_up(*u["mint"][:2])
 
     def login(name):
         user, key, device = u[name]
@@ -858,10 +858,9 @@ def main():
 
 
 def mint():
-    user = User.objects.get(username="mint")
-    user.set_password(PASSWORD)  # each driver run draws its own password
-    user.save()
-    print("TOKEN " + id_token(tokens(sign_in(user), "kubectl", scope="openid kubectl")))
+    # A fresh run has no private key for the old passkey, and each driver run draws its own password.
+    user, key, _ = make_user("mint", [Group.objects.get(name="Ops")], passkey=True)
+    print("TOKEN " + id_token(tokens(sign_in(user, passkey=key), "kubectl", scope="openid kubectl")))
 
 
 def probe(token):
