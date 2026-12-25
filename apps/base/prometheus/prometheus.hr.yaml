@@ -59,6 +59,9 @@ spec:
         repository: grafana/grafana
       admin:
         existingSecret: grafana-secrets
+      # The chart does not hash an existingSecret; bump this date to roll Grafana and its sidecar after rotating grafana-secrets.
+      podAnnotations:
+        credential-rotated: "2026-12-24"
       dashboardProviders:
         dashboardproviders.yaml:
           apiVersion: 1
