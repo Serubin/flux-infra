@@ -239,8 +239,6 @@ apply_blueprints() {
   done
 }
 wait_for 600 "the blueprints to apply" apply_blueprints
-# A fresh database leaves the provider's grant types empty; prod's were filled by an upgrade.
-ak_shell 'from authentik.providers.oauth2.models import OAuth2Provider; p=OAuth2Provider.objects.get(client_id="grafana"); p.grant_types=["authorization_code","refresh_token"]; p.save()'
 wait_for 420 "all five checks to pass" all_pass
 echo "PASS healthy: all five checks pass"
 
@@ -301,7 +299,7 @@ info "broken Grafana provider"
 ak_shell 'from authentik.providers.oauth2.models import OAuth2Provider; p=OAuth2Provider.objects.get(client_id="grafana"); p.grant_types=[]; p.save()'
 expect_break oidc-authorize "broken Grafana provider"
 [ "$(probe_value oidc-discovery)" = 1 ] || fail "oidc-discovery should still pass with a broken provider"
-ak_shell 'from authentik.providers.oauth2.models import OAuth2Provider; p=OAuth2Provider.objects.get(client_id="grafana"); p.grant_types=["authorization_code","refresh_token"]; p.save()'
+docker exec "$run-worker" ak apply_blueprint /blueprints/custom/grafana.yaml >/dev/null || fail "could not re-apply the grafana blueprint"
 recovered
 
 info "outpost without a provider for the host"

@@ -18,6 +18,8 @@ data:
           authorization_flow: !Find [authentik_flows.flow, [slug, provider-authorization]]
           invalidation_flow: !Find [authentik_flows.flow, [slug, provider-invalidation]]
           client_type: confidential
+          grant_types:
+            - authorization_code
           client_id: kutt
           client_secret: !Env KUTT_CLIENT_SECRET
           redirect_uris:

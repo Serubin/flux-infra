@@ -380,12 +380,10 @@ def main():
     ops_nokey, _ = make_user("ops-nopasskey", [ops])
     outsider, _ = make_user("outsider", [plain])
 
-    # A fresh database leaves the provider's grant types empty; prod's were filled by an upgrade.
     provider = OAuth2Provider.objects.get(client_id="grafana")
-    if not provider.grant_types:
-        provider.grant_types = ["authorization_code", "refresh_token"]
-        provider.save()
-        print("INFO: set the provider's grant types, which a fresh database leaves empty", flush=True)
+    if list(provider.grant_types) != ["authorization_code"]:
+        raise SystemExit(f"FAIL: the blueprint did not set the provider's grant types: {provider.grant_types}")
+    print("INFO: the blueprint set the provider's grant types: authorization_code", flush=True)
 
     b = Browse(ops_user.username, ops_key)
     b.sign_in_to_grafana()
