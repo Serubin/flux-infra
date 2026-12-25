@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # Proves the Authentik login alert against a real Authentik behind Traefik, Prometheus, Alertmanager and a mail sink.
-# usage: scripts/test-authentik-login-alert.sh   (set AKALERT_KEEP=1 to leave the stack running after a failure; needs docker, yq, jq, curl, openssl, helm, python3; about 2 GB of memory)
+# usage: scripts/test-authentik-login-alert.sh   (set AKALERT_KEEP=1 to leave the stack running after a failure; needs docker, yq, jq, curl, openssl, helm, kustomize, python3; about 2 GB of memory)
 
 set -euo pipefail
 
@@ -44,8 +44,6 @@ ak_tag=$(yq '.spec.values.global.image.tag // ""' apps/prod/authentik/authentik.
 [ -n "$ak_tag" ] || ak_tag=$(yq '.spec.chart.spec.version' apps/base/authentik/authentik.hr.yaml)
 ak_img=ghcr.io/goauthentik/server:$ak_tag
 traefik_img=$(yq -N 'select(.kind == "DaemonSet") | .spec.template.spec.containers[0].image' infrastructure/ingress/traefik/traefik.yaml)
-prom_img=prom/prometheus:v3.16.0
-am_img=quay.io/prometheus/alertmanager:v0.35.0
 pg_img=postgres:18-alpine
 mail_img=axllent/mailpit:latest
 busybox=busybox:1.37
@@ -56,7 +54,14 @@ helm template blackbox-exporter oci://ghcr.io/prometheus-community/charts/promet
   --version "$(yq '.spec.chart.spec.version' "$bb_hr")" -f "$tmp/bb-values.yaml" >"$tmp/bb-chart.yaml"
 bb_img=$(yq -N 'select(.kind == "Deployment") | .spec.template.spec.containers[0].image' "$tmp/bb-chart.yaml")
 
-info "Authentik $ak_tag behind $traefik_img, exporter $bb_img"
+# Prometheus and Alertmanager as the chart at the repo version renders them.
+bash scripts/check-monitoring-render.sh --prepare "$(yq '.spec.chart.spec.version' apps/base/prometheus/prometheus.hr.yaml)" "$tmp/chart"
+helm template kube-prometheus-stack "$tmp/chart/kube-prometheus-stack" --namespace default --skip-crds -f "$tmp/chart/values.yaml" >"$tmp/chart/rendered.yaml"
+prom_img=$(yq -N -r 'select(.kind == "Prometheus") | .spec.image' "$tmp/chart/rendered.yaml")
+am_img=$(yq -N -r 'select(.kind == "Alertmanager") | .spec.image' "$tmp/chart/rendered.yaml")
+[ -n "$prom_img" ] && [ -n "$am_img" ] || fail "could not read the Prometheus and Alertmanager images from the chart"
+
+info "Authentik $ak_tag behind $traefik_img, exporter $bb_img, Prometheus $prom_img, Alertmanager $am_img"
 for img in "$ak_img" "$traefik_img" "$prom_img" "$am_img" "$pg_img" "$mail_img" "$busybox" "$bb_img"; do
   docker image inspect "$img" >/dev/null 2>&1 || docker pull "$img" >/dev/null 2>&1 || { sleep 5; docker pull "$img" >/dev/null; } || fail "could not pull $img"
 done
