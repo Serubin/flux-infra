@@ -9,47 +9,67 @@ data:
     metadata:
       name: apps-access-group
     entries:
-      # state: created -> the worker creates this group ONCE and never
-      # reconciles it again. Members added or removed via the authentik UI
-      # thereafter survive every blueprint re-apply. Renaming the group or
-      # flipping is_superuser will require deleting it manually first.
-      # https://docs.goauthentik.io/customize/blueprints/v1/structure/
+      # One group per app, so access is granted app by app.
+      # created, not present, so membership edited in the UI survives re-apply.
       - model: authentik_core.group
-        id: apps-group
+        id: synology-users-group
         state: created
         identifiers:
-          name: Apps
+          name: synology-users
         attrs:
           is_superuser: false
-      # PolicyBindings stay state: present (default) so this file is the
-      # authoritative source for "which apps does the Apps group gate?".
-      # Removing a binding requires setting state: absent here, NOT just
-      # deleting the entry — authentik does not prune unmanaged bindings.
+      - model: authentik_core.group
+        id: kutt-users-group
+        state: created
+        identifiers:
+          name: kutt-users
+        attrs:
+          is_superuser: false
+      - model: authentik_core.group
+        id: watcher-users-group
+        state: created
+        identifiers:
+          name: watcher-users
+        attrs:
+          is_superuser: false
+      - model: authentik_core.group
+        id: home-assistant-users-group
+        state: created
+        identifiers:
+          name: home-assistant-users
+        attrs:
+          is_superuser: false
+      # An app with no binding is open to every user, so these ship in the same blueprint as the Apps removal.
       - model: authentik_policies.policybinding
         identifiers:
           target: !Find [authentik_core.application, [slug, synology]]
-          group: !KeyOf apps-group
+          group: !KeyOf synology-users-group
           order: 0
         attrs:
           enabled: true
       - model: authentik_policies.policybinding
         identifiers:
           target: !Find [authentik_core.application, [slug, kutt]]
-          group: !KeyOf apps-group
-          order: 1
+          group: !KeyOf kutt-users-group
+          order: 0
         attrs:
           enabled: true
       - model: authentik_policies.policybinding
         identifiers:
           target: !Find [authentik_core.application, [slug, watcher]]
-          group: !KeyOf apps-group
-          order: 2
+          group: !KeyOf watcher-users-group
+          order: 0
         attrs:
           enabled: true
       - model: authentik_policies.policybinding
         identifiers:
           target: !Find [authentik_core.application, [slug, home-assistant]]
-          group: !KeyOf apps-group
-          order: 3
+          group: !KeyOf home-assistant-users-group
+          order: 0
         attrs:
           enabled: true
+      # Its bindings are deleted with it.
+      - model: authentik_core.group
+        state: absent
+        identifiers:
+          name: Apps
