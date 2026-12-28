@@ -13,7 +13,7 @@ data:
         id: media-users-group
         state: created
         identifiers:
-          name: Media Users
+          name: media-users
         attrs:
           is_superuser: false
       - model: authentik_policies.policybinding
@@ -66,3 +66,8 @@ data:
           order: 0
         attrs:
           enabled: true
+      # Its bindings are deleted with it.
+      - model: authentik_core.group
+        state: absent
+        identifiers:
+          name: Media Users
