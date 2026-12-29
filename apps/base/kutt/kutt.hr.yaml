@@ -65,7 +65,7 @@ spec:
   values:
     image:
       repository: kutt/kutt
-      tag: "v3.2.7"
+      tag: "v3.2.10"
     labels:
       app: kutt
     ingress:
